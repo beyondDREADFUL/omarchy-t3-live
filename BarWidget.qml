@@ -351,7 +351,12 @@ BarWidget {
           Text {
             id: headline
             textFormat: Text.PlainText
-            text: strings.tn(parent.head[0], parent.head[1]).arg(parent.head[1])
+            // Only fill the count in when the string has a place for it ("All
+            // finished" has none, and .arg on it logs a warning every time).
+            text: {
+              var line = strings.tn(parent.head[0], parent.head[1])
+              return line.indexOf("%1") >= 0 ? line.arg(parent.head[1]) : line
+            }
             color: Commons.Color.popups.text
             font.family: Style.font.family
             font.pixelSize: Style.font.body
