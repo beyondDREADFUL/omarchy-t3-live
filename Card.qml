@@ -5,8 +5,8 @@ import qs.Ui
 import "Model.js" as Model
 
 // The card under the bar's ring: one thread up close, its turn as a waveform,
-// and the other threads below. BarWidget makes one when it opens and lets go of
-// it once it has faded out, so a closed card costs nothing.
+// and the other threads below. BarWidget makes one when the pointer comes near and lets
+// go of it when it is of no use; closed, it does nothing.
 PopupCard {
   id: popup
 
@@ -24,7 +24,7 @@ PopupCard {
   property bool ready: false
   open: ready && widget.popupOpen
   Component.onCompleted: { syncRows(); ready = true }
-  onVisibleChanged: if (!visible && !widget.popupOpen) Qt.callLater(widget.letGo)
+  onVisibleChanged: if (visible) { now = Date.now(); syncRows() } else if (!widget.popupOpen) widget.letGo()
 
   // For the times and the growing bar.
   property real now: Date.now()
@@ -32,7 +32,7 @@ PopupCard {
 
   // A popup window takes only items, so what isn't one sits in here.
   Item {
-    Timer { interval: 1000; repeat: true; running: true; onTriggered: popup.now = Date.now() }
+    Timer { interval: 1000; repeat: true; running: popup.visible; onTriggered: popup.now = Date.now() }
     Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
     ListModel { id: rows }
   }
@@ -42,7 +42,7 @@ PopupCard {
   function keyOf(t) { return t.host + "|" + t.id }
   readonly property var hero: threads.filter(function(t) { return keyOf(t) === focusKey })[0] || (service ? service.leading : null) || threads[0] || null
   readonly property var rest: threads.filter(function(t) { return t !== hero })
-  onRestChanged: syncRows()
+  onRestChanged: if (visible) syncRows()
 
   // ---- The list's rows, kept by thread ----
   // Rows are updated in place, keyed by machine and thread, instead of being
@@ -130,7 +130,9 @@ PopupCard {
       readonly property color tint: widget.phaseOn(tone, popup.surface)
       readonly property bool alert: widget.signOf(tone) !== "" && tone !== "done"
       readonly property var steps: Model.stepsOf(t)
-      readonly property bool busy: steps.length > 0 && t.state !== "input" && t.state !== "perm"
+      // A working thread has its tape from the start, so the card keeps its size
+      // when the first step comes.
+      readonly property bool busy: Model.live(t) || steps.length > 0 && t.state !== "input" && t.state !== "perm"
       width: parent.width
       height: closeColumn.implicitHeight
 
@@ -212,7 +214,18 @@ PopupCard {
             }
             // What happens now; or the step under the pointer.
             Label {
+              id: line
               width: parent.width
+              // A new line fades over; pointing at the waveform answers at once.
+              Behavior on text {
+                enabled: ribbon.picked === null && popup.open
+                SequentialAnimation {
+                  NumberAnimation { target: line; property: "opacity"; to: 0; duration: Style.duration(90) }
+                  PropertyAction {}
+                  NumberAnimation { target: line; property: "opacity"; to: 1; duration: Style.duration(170) }
+                }
+              }
+              Connections { target: ribbon; function onPickedChanged() { line.opacity = 1 } }
               text: ribbon.picked ? popup.service.stepLine(ribbon.picked) : popup.service.detailOf(upclose.t)
               color: upclose.alert ? widget.phaseOn(upclose.t.state, popup.surface, 4.5) : popup.quiet
               wrapMode: upclose.alert ? Text.Wrap : Text.NoWrap

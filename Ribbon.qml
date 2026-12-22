@@ -23,7 +23,8 @@ Item {
   // whole ribbon being drawn anew.
   ListModel { id: bars }
   onStepsChanged: sync()
-  Component.onCompleted: sync()
+  property bool made: false
+  Component.onCompleted: { sync(); made = true }
   function sync() {
     var starts = steps.map(function(s) { return s.start + s.type })
     for (var i = bars.count - 1; i >= 0; i--) if (starts.indexOf(bars.get(i).key) === -1) bars.remove(i)
@@ -58,15 +59,22 @@ Item {
       readonly property int slot: ribbon.slots - bars.count + index
       readonly property bool running: end === 0
       x: Math.round((slot + 0.5) * ribbon.pitch - width / 2)
+      // Unrounded, or the running one would grow in little jumps.
       anchors.verticalCenter: parent.verticalCenter
+      anchors.alignWhenCentered: false
+      antialiasing: true
       width: ribbon.barWidth
-      height: Math.max(width, Math.round(ribbon.height * Model.barHeight((running ? Math.max(start, ribbon.now) : end) - start)))
+      height: Math.max(width, ribbon.height * Model.barHeight((running ? Math.max(start, ribbon.now) : end) - start))
       radius: width / 2
       color: ribbon.kindColors[kind] || ribbon.ink
       // Older steps recede; the picked one stands out.
       opacity: ribbon.slotAt >= 0 ? (slot === ribbon.slotAt ? 1 : 0.3) : running ? 1 : 0.4 + 0.5 * slot / ribbon.slots
+      // One that comes while you look grows in.
+      scale: ribbon.made ? 0 : 1
+      Component.onCompleted: scale = 1
+      Behavior on scale { ScaleAnimator { duration: Style.duration(260); easing.type: Easing.OutCubic } }
       Behavior on x { NumberAnimation { duration: Style.duration(260); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut } }
-      Behavior on height { NumberAnimation { duration: Style.duration(bar.running ? 900 : 260); easing.type: bar.running ? Easing.Linear : Easing.OutCubic } }
+      Behavior on height { NumberAnimation { duration: Style.duration(bar.running ? 1050 : 260); easing.type: bar.running ? Easing.Linear : Easing.OutCubic } }
       Behavior on opacity { NumberAnimation { duration: Style.duration(120) } }
     }
   }

@@ -52,23 +52,26 @@ says="CASE i.type
 END"
 
 # What the answer depends on, cheap to read: the active runs, the newest change
-# to their steps, active background items, open requests, the threads (how
-# many, their last change) what
-# providers run in the background, and pull requests, whose status T3 updates
-# without touching the thread's time. Text that is still streaming in is left out, since nothing is shown of
-# it. While this is the same as last time, the full query is not run at all.
+# to their steps and whether they write, active background items, open requests,
+# the threads (how many, their last change), what providers run in the
+# background, and pull requests, whose status T3 updates without touching the
+# thread's time. Text that is still streaming in is left out, since nothing is
+# shown of it. While this is the same as last time, the full query is not run.
 sig="(SELECT coalesce(group_concat(r.run_id || r.status || coalesce((
       SELECT max(CASE WHEN i.type = 'reasoning' AND i.status = 'running' THEN '' ELSE i.updated_at END) || max(i.ordinal)
       FROM orchestration_v2_projection_turn_items i
       WHERE i.run_id = r.run_id AND i.type NOT IN ('assistant_message', 'user_message', 'checkpoint')
-        AND i.ordinal > (SELECT max(m.ordinal) FROM orchestration_v2_projection_turn_items m WHERE m.run_id = r.run_id) - 90), '')), '')
+        AND i.ordinal > (SELECT max(m.ordinal) FROM orchestration_v2_projection_turn_items m WHERE m.run_id = r.run_id) - 90), '')
+      || coalesce((SELECT i.type = 'assistant_message' FROM orchestration_v2_projection_turn_items i WHERE i.run_id = r.run_id ORDER BY i.ordinal DESC LIMIT 1), '')), '')
     FROM orchestration_v2_projection_runs r WHERE r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting'))
   || '/' || (SELECT count(*) || coalesce(max(updated_at), '') FROM orchestration_v2_projection_turn_items
     WHERE status IN ('pending', 'running', 'waiting') AND type IN ('dynamic_tool', 'subagent'))
   || '/' || (SELECT coalesce(group_concat(runtime_request_id), '') FROM orchestration_v2_projection_runtime_requests WHERE status = 'pending')
   || '/' || (SELECT count(*) || coalesce(max(updated_at), '') FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL AND archived_at IS NULL)
   || '/' || (SELECT coalesce(max(updated_at), '') FROM orchestration_v2_projection_provider_threads)
-  || '/' || (SELECT coalesce(group_concat(json_extract(payload_json, '\$.pullRequests')), '') FROM orchestration_v2_projection_threads
+  || '/' || (SELECT coalesce(group_concat(json_extract(payload_json, '\$.pullRequests')), '') || '~'
+    || coalesce(sum(json_extract(payload_json, '\$.snoozedUntil') BETWEEN strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+      AND strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+70 seconds')), 0) FROM orchestration_v2_projection_threads
     WHERE deleted_at IS NULL AND archived_at IS NULL AND json_extract(payload_json, '\$.settledAt') IS NULL)"
 
 sql="
@@ -311,8 +314,8 @@ SELECT json_group_array(json_object('id', id, 'title', substr(title, 1, 120),
   'since', since, 'ended', ended)) FROM rows"
 
 # The database only needs a look when its files changed since the last one, and
-# every minute for what time alone changes (a snooze that ends), or every 15 s
-# while a Done is out, which leaves after two. "seen" is touched right before each look; test and : are built in, so a
+# every minute for what time alone changes, or every 15 s while a Done is out,
+# which leaves after two, or a snooze is about to end (the count after the "~"). "seen" is touched right before each look; test and : are built in, so a
 # quiet round starts nothing but sleep.
 # A killed feed cannot tidy up, so the next one does; a live one's is touched
 # every minute.
@@ -327,7 +330,9 @@ tick=0
 fails=0
 while :; do
   full=
-  case $last in *'"state":"done"'*) every=5 ;; *) every=20 ;; esac
+  every=20
+  case $last in *'"state":"done"'*) every=5 ;; esac
+  case $lastsig in *~0|'') ;; *) every=5 ;; esac
   [ $((tick % every)) -eq 0 ] && full=1
   if [ -n "$full" ] || [ "$fails" -gt 0 ] || ! [ "$seen" -nt "$db-wal" ] || ! [ "$seen" -nt "$db" ]; then
     : > "$seen"

@@ -101,6 +101,9 @@ trap 'kill $holder ${feed:-} $late 2>/dev/null || true; rm -rf "$home"' EXIT
 fail() { echo "feed test failed: $1" >&2; exit 1; }
 # A finish with 12 s left leaves by itself, with nothing written to tell it so.
 sqlite3 "$home/late/userdata/statev2.sqlite" "UPDATE orchestration_v2_projection_runs SET status = 'completed', completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-108 seconds') WHERE run_id = 'rd'"
+# And a failed thread whose snooze ends in 20 s comes back by itself.
+sqlite3 "$home/late/userdata/statev2.sqlite" "UPDATE orchestration_v2_projection_runs SET status = 'failed', completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-600 seconds') WHERE run_id = 'rc';
+  UPDATE orchestration_v2_projection_threads SET payload_json = json_object('snoozedUntil', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+20 seconds')) WHERE thread_id LIKE '%c'"
 T3CODE_HOME="$home/late" TMPDIR="$home/late" sh "$here/feed.sh" > "$home/late/out" & late=$!
 
 # It looks again when something it shows changed, and only then. Each part of
@@ -117,8 +120,11 @@ soon() { # soon <what> <jq test>: true within 8 s
 sleep 4
 [ -s "$db-wal" ] || [ -e "$db-wal" ] || fail "the test database is not in WAL mode"
 sqlite3 "$db" "INSERT INTO orchestration_v2_projection_turn_items (thread_id, run_id, ordinal, type, status, updated_at, payload_json) VALUES ('${T}a', 'ra', 4, 'assistant_message', 'running', 'x', '{}')"
+soon "that it writes" '.threads[] | select(.id[-1:] == "a") | .step[0] == "assistant_message"'
+[ "$(grep -c env "$home/out")" = 2 ] || fail "printed $(grep -c env "$home/out") times by the time it writes, want 2"
+sqlite3 "$db" "UPDATE orchestration_v2_projection_turn_items SET updated_at = 'xx', payload_json = '{\"text\":\"more\"}' WHERE run_id = 'ra' AND ordinal = 4"
 sleep 4
-[ "$(grep -c env "$home/out")" = 1 ] || fail "printed again for text that is still streaming"
+[ "$(grep -c env "$home/out")" = 2 ] || fail "printed again for text that is still streaming"
 main=$(stat -c %Y "$db" 2>/dev/null || stat -f %m "$db")
 sqlite3 "$db" "INSERT INTO orchestration_v2_projection_turn_items (thread_id, run_id, ordinal, type, status, updated_at, payload_json) VALUES ('${T}a', 'ra', 5, 'command_execution', 'completed', 'y', '{\"description\":\"New step\"}')"
 soon "a new step" '[.threads[].steps[]?[3]] | index("New step")'
@@ -143,6 +149,9 @@ soon "an archived thread" '[.threads[].id[-1:]] | index("d") == null'
 grep env "$home/late/out" | head -1 | jq -e '[.threads[].state] | index("done")' > /dev/null || fail "no Done to begin with"
 n=0
 until grep env "$home/late/out" | tail -1 | jq -e '[.threads[].state] | index("done") == null' > /dev/null; do n=$((n + 1)); [ $n -lt 60 ] || fail "a Done stayed too long"; sleep 0.2; done
+grep env "$home/late/out" | head -1 | jq -e '[.threads[].state] | index("failed") == null' > /dev/null || fail "a snoozed failure showed"
+n=0
+until grep env "$home/late/out" | tail -1 | jq -e '[.threads[].state] | index("failed")' > /dev/null; do n=$((n + 1)); [ $n -lt 90 ] || fail "a snooze that ended was missed"; sleep 0.2; done
 
 # It leaves no file behind, and clears what a killed one left.
 kill $feed; wait $feed 2>/dev/null || true

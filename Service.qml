@@ -496,7 +496,6 @@ Item {
     : { key: flash, phase: flash, tone: flash, text: flash !== "" ? strings.t(flash) : "" }
   readonly property string wantedText: JSON.stringify(wanted)
   property var said: ({ key: "", phase: "", tone: "", text: "" })
-  property string saidBefore: ""
   property real movedAt: 0
   // One color per thread for the ring, the leading one first.
   readonly property string arcPhases: (leading ? [leading] : [])
@@ -507,8 +506,8 @@ Item {
   signal news()
 
   // A working thread takes a step every second or two, faster than anyone
-  // reads. So words and ring move together, in one short burst, at most every
-  // six seconds; between bursts nothing is drawn at all. Another thread, a
+  // reads. So words and ring move together, in one short glide, at most every
+  // six seconds; in between nothing is drawn at all. Another thread, a
   // question or a finish shows at once.
   readonly property int holdMs: 6000
   onWantedTextChanged: root.say()
@@ -523,7 +522,6 @@ Item {
     if (wait > 0) { if (!holdTimer.running) { holdTimer.interval = wait; holdTimer.start() } return }
     holdTimer.stop()
     var calls = wanted.phase !== said.phase && ["input", "perm", "done"].indexOf(wanted.phase) !== -1 && said.key !== ""
-    saidBefore = said.text
     said = wanted
     saidBeat = beat
     move()
@@ -535,25 +533,18 @@ Item {
     interval: 12000
     repeat: true
     running: root.eyes > 0 && root.liveCount > 0
-    onTriggered: if (Date.now() - root.movedAt > 11000) { root.saidBefore = root.said.text; root.move() }
+    onTriggered: if (Date.now() - root.movedAt > 11000) root.move()
   }
 
-  // The burst: 0..1 in six steps, twenty-five a second, which is plenty for a
-  // mark this small and a fifth of what a 120 Hz animation would draw.
-  // eyes: how many bars can be seen; with none, it is simply over.
+  // How far the rings have turned, in all: they glide to it (Ring.qml), and
+  // the words roll when they change (Ticker.qml).
+  // eyes: how many bars can be seen.
   property int eyes: 0
-  property real p: 1
-  property real turnFrom: 0
-  property real turnTo: 0
-  readonly property real turn: turnFrom + (turnTo - turnFrom) * Model.ease(p)
+  property real turn: 0
   function move() {
     movedAt = Date.now()
-    turnFrom = turnTo % 360
-    if (liveCount > 0) turnTo = turnFrom + (arcPhases.indexOf(",") < 0 ? 120 : 360 / arcPhases.split(",").length)
-    else turnTo = turnFrom
-    p = eyes > 0 && Style.duration(100) > 0 ? 0 : 1
+    if (liveCount > 0) turn += arcPhases.indexOf(",") < 0 ? 120 : 360 / arcPhases.split(",").length
   }
-  Timer { interval: 40; repeat: true; running: root.p < 1; onTriggered: root.p = root.p > 0.8 ? 1 : root.p + 1 / 6 }
 
   // ---- Toasts ----
 

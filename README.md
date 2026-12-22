@@ -36,7 +36,7 @@ rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-t3-live/plan.json"   # its 
 
 ## In the bar
 
-> Changed in this copy: the bar and the card are redrawn. The colors picture below still shows the original.
+> Changed in this copy: the bar and the card are redrawn.
 
 A ring and two or three words: `Running tests`, `Fixing test case`, `Question for you`, `Done`.
 
@@ -65,7 +65,7 @@ Plans (on reset, snooze, dismiss) are kept in `~/.local/state/omarchy-t3-live/pl
 
 By default the phases use T3 Code's own vivid colors, the same ones as its web sidebar and mobile live notification; on a light theme they switch to their darker shades. Everything else, the island, the card, text and borders, follows your Omarchy theme and changes with it. Set the widget's **Colors** setting to **Theme** (`"colors": "Theme"` in its bar entry) to take the phase colors from the theme's palette too. Any color too faint for its background is lifted until it reads.
 
-<p align="center"><img src="docs/colors.png" alt="The same list in T3's own colors (left) and with Colors set to Theme (right)" width="700"><br><sub>T3's colors (left) and <b>Colors: Theme</b> (right), on the same theme.</sub></p>
+<p align="center"><img src="docs/colors.png" alt="The same card in T3's own colors (left) and with Colors set to Theme (right)" width="700"><br><sub>T3's colors (left) and <b>Colors: Theme</b> (right), on the same theme.</sub></p>
 
 Rows move rather than jump: a thread that starts waiting on you glides to the top, a new one fades in, a finished one fades out, and colors ease when a state changes.
 

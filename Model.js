@@ -441,9 +441,6 @@ function brief(text, max) {
   return out.length < 2 || (line.match(/"/g) || []).length % 2 ? "" : line
 }
 
-// One burst of motion, 0..1, eased: quick to start, settling without a bounce.
-function ease(p) { var q = 1 - Math.max(0, Math.min(1, p)); return 1 - q * q * q }
-
 // What kind of work a step is; the panel colors its bars by it.
 function kind(type) {
   return { reasoning: "think", file_change: "edit", web_search: "look", file_search: "look", tool_title: "look" }[type] || "run"

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import vm from "node:vm"
 
 const src = readFileSync(new URL("../Model.js", import.meta.url), "utf8").replace(".pragma library", "")
-const names = "parseHosts parseLine owner planExpired merge count stateKey transitions keys asking markStale glyph limitPhase snoozed dismissed actions toastText readable inkOn contrast phaseColor projectColor prLook t3Palette luminance stepText doingText lead brief briefStep kind barHeight ease stepsOf lastStep newestSaying tipLines prText permText escapeMarkup safeArg elapsed threadUrl"
+const names = "parseHosts parseLine owner planExpired merge count stateKey transitions keys asking markStale glyph limitPhase snoozed dismissed actions toastText readable inkOn contrast phaseColor projectColor prLook t3Palette luminance stepText doingText lead brief briefStep kind barHeight stepsOf lastStep newestSaying tipLines prText permText escapeMarkup safeArg elapsed threadUrl"
 const M = vm.runInThisContext(`(() => { ${src}\nreturn { ${names.split(" ").join(", ")} } })()`)
 
 const env = "7262cf01-c98b-4af8-af5f-e943001b545d"
@@ -229,7 +229,6 @@ assert.deepEqual(M.briefStep([step("file_change", "/a/Bar.qml")], 26), ["step.ed
 assert.deepEqual(M.briefStep([step("subagent", "Review the diff")], 26), ["", "Reviewing the diff"])
 assert.equal(M.briefStep([step("command_execution", "")], 26), null)
 assert.equal(M.kind("reasoning"), "think")
-assert.deepEqual([M.ease(-1), M.ease(0), M.ease(1), M.ease(2)], [0, 0, 1, 1])
 assert.equal(M.kind("anything"), "run")
 assert.ok(M.barHeight(1000) < M.barHeight(10000) && M.barHeight(1e9) === 1 && M.barHeight(-5) === 0.08)
 const withSteps = M.stepsOf(M.parseLine(JSON.stringify({ env, threads: [{ id, state: "working", steps: [["reasoning", 5, 0, "x".repeat(999)], "bad", ["a", -1, 0, ""]] }] })).threads[0])

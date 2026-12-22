@@ -29,14 +29,15 @@ BarWidget {
     return monitor ? monitor.name : ""
   }
 
-  // The card exists only from its opening until it has faded out.
+  // The card is made in the background once the pointer is here, so a click
+  // finds it ready, and let go of half a minute after it was last of use.
   property bool popupOpen: false
-  property bool cardAlive: false
   function close() { popupOpen = false }
-  function letGo() { if (!popupOpen) cardAlive = false }
+  function letGo() { cooling.restart() }
+  Timer { id: cooling; interval: 30000; onTriggered: if (root.popupOpen || mouse.containsMouse) restart(); else cardLoader.active = false }
   // It opens whenever there are threads, a finished one included.
   function toggle() {
-    if (threads.length > 0 && !popupOpen) { cardAlive = true; popupOpen = true }
+    if (threads.length > 0 && !popupOpen) { cardLoader.active = true; popupOpen = true }
     else popupOpen = false
   }
   onThreadsChanged: if (threads.length === 0) close()
@@ -82,7 +83,7 @@ BarWidget {
   }
 
   // ---- In the bar ----
-  // What it says and how far a change has come is the service's; this draws it.
+  // What it says is the service's; this draws it.
   readonly property var said: service ? service.said : ({ key: "", phase: "", tone: "", text: "" })
   readonly property bool shown: service ? service.activeCount > 0 || service.flash !== "" || popupOpen : false
   readonly property bool acceptsUnderFullscreen: true
@@ -98,7 +99,6 @@ BarWidget {
     service.eyes += seen ? 1 : -1
     counted = seen
   }
-  readonly property real p: seen && service ? service.p : 1
 
   readonly property color ink: bar ? bar.barForeground : Commons.Color.foreground
   readonly property bool pressing: ["input", "perm", "failed", "limited"].indexOf(said.tone) !== -1
@@ -109,19 +109,22 @@ BarWidget {
   // The bar makes room once, for the longer of the old and new words, and takes
   // it back once at the end, instead of laying itself out on every frame.
   visible: shown || plate.opacity > 0
-  implicitWidth: vertical ? barSize : visible ? Math.ceil(around + (p < 1 ? Math.max(words.widthBefore, words.widthNow) : words.widthNow)) : 0
+  implicitWidth: vertical ? barSize : visible ? Math.ceil(around + words.room) : 0
   implicitHeight: vertical ? (visible ? barSize : 0) : barSize
 
   Rectangle {
     id: plate
     anchors.verticalCenter: parent.verticalCenter
     x: root.vertical ? Style.space(2) : 0
-    width: root.vertical ? root.barSize - Style.space(4) : Math.round(root.around + words.implicitWidth)
+    width: root.vertical ? root.barSize - Style.space(4) : Math.round(root.around + words.widthNow)
     height: root.barSize - Style.space(6)
     radius: height / 2
     // Bare while it works. A chip in the state's color when you are needed.
     readonly property color base: root.pressing ? root.tint : root.ink
     color: Qt.rgba(base.r, base.g, base.b, (root.pressing ? 0.2 : 0) + (root.popupOpen ? 0.13 : mouse.containsMouse ? 0.09 : 0))
+    Behavior on color { ColorAnimation { duration: Style.duration(160) } }
+    // A bare one has no edge to see move.
+    Behavior on width { enabled: root.seen && plate.color.a > 0; NumberAnimation { duration: Style.duration(320); easing.type: Easing.OutCubic } }
     opacity: root.shown ? 1 : 0
     scale: mouse.pressed ? 0.97 : 1
     Behavior on opacity { NumberAnimation { duration: Style.duration(root.shown ? 180 : 120); easing.type: Easing.OutCubic } }
@@ -131,7 +134,8 @@ BarWidget {
       x: root.vertical ? Math.round((parent.width - width) / 2) : root.pad
       anchors.verticalCenter: parent.verticalCenter
       size: Math.round(Style.space(15))
-      turn: root.service ? (root.seen ? root.service.turn : root.service.turnTo) : 0
+      turn: root.service ? root.service.turn : 0
+      live: root.seen
       colors: root.service && root.service.arcPhases !== "" ? root.service.arcPhases.split(",").map(function(phase) { return String(root.phaseOn(phase, root.pal.bg)) }) : []
       sign: root.signOf(root.said.phase)
       tint: root.tint
@@ -143,10 +147,10 @@ BarWidget {
       visible: !root.vertical
       x: root.pad + mark.size + Style.space(8)
       anchors.verticalCenter: parent.verticalCenter
-      before: root.service ? root.service.saidBefore : ""
       text: root.said.text
-      p: root.p
+      live: root.seen
       color: root.pressing ? root.phaseOn(root.said.tone, root.pal.bg, 4.5) : root.ink
+      Behavior on color { ColorAnimation { duration: Style.duration(160) } }
       font.family: root.barFont
       font.pixelSize: Style.font.body
       font.weight: root.pressing ? Font.DemiBold : Font.Normal
@@ -176,6 +180,7 @@ BarWidget {
       root.toggle()
     }
     onEntered: {
+      if (root.threads.length > 0) { cardLoader.loading = true; root.letGo() }
       if (!root.bar || !root.service || root.popupOpen) return
       var tip = Model.tipLines(root.service.awakeThreads.map(function(t) { return [t.title, root.service.briefOf(t)] }))
       if (tip !== "") root.bar.showTooltip(root, tip)
@@ -184,7 +189,7 @@ BarWidget {
   }
 
   LazyLoader {
-    active: root.cardAlive
+    id: cardLoader
     component: Card { widget: root; chip: plate; spring: mark.signCurve }
   }
 }
