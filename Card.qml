@@ -226,7 +226,7 @@ PopupCard {
                 }
               }
               Connections { target: ribbon; function onPickedChanged() { line.opacity = 1 } }
-              text: ribbon.picked ? popup.service.stepLine(ribbon.picked) : popup.service.detailOf(upclose.t)
+              text: !popup.service ? "" : ribbon.picked ? popup.service.stepLine(ribbon.picked) : popup.service.detailOf(upclose.t)
               color: upclose.alert ? widget.phaseOn(upclose.t.state, popup.surface, 4.5) : popup.quiet
               wrapMode: upclose.alert ? Text.Wrap : Text.NoWrap
               maximumLineCount: upclose.alert ? 3 : 1
