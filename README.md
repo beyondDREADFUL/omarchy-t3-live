@@ -2,13 +2,21 @@
 
 # T3 Live
 
-A compact island for [T3 Code](https://t3.codes) agents in the [Omarchy](https://omarchy.org) bar.
+A compact ring for [T3 Code](https://t3.codes) agents in the [Omarchy](https://omarchy.org) bar.
 
 <p align="center"><img src="docs/bar.png" alt="The bar with six threads, a question, a failure, and a finish" width="420"></p>
 
 It speaks the language of T3 Code's own mobile live notification: a ring with one arc per thread, a few words for what the leading one is doing, and a short "Done" when one finishes. Click it for that thread up close and the others below.
 
 <p align="center"><img src="docs/card.png" alt="The card: the leading thread with its turn as a waveform, then a limit that needs you, one that resumes by itself, and a waiting thread" width="471"></p>
+
+> **A fork of [omarchy-t3-live](https://github.com/EhsanulHaqueSiam/omarchy-t3-live) by Ehsanul Haque Siam**, who made the plugin: the T3 states, toasts, resume and snooze, linked machines. This fork redraws the bar and the card and reworks how it reads T3:
+>
+> - a ring with one arc per thread and a few words, instead of the `T3 3·1·1` island; a card with one thread up close and its turn as a waveform, instead of the list
+> - smooth motion at the screen's own rate, and about a quarter of the CPU for drawing
+> - threads started by an agent or a schedule show up too, a question is never covered by another thread finishing, and pull requests, archived threads and ended snoozes show within seconds
+>
+> It keeps the plugin's id, so it takes the original's place: remove that one first.
 
 ## Philosophy
 
@@ -22,7 +30,7 @@ It speaks the language of T3 Code's own mobile live notification: a ring with on
 ## Install
 
 ```sh
-omarchy plugin add https://github.com/EhsanulHaqueSiam/omarchy-t3-live.git --enable
+omarchy plugin add https://github.com/beyondDREADFUL/omarchy-t3-live.git --enable
 ```
 
 It needs T3 Code on the same machine, in `~/.t3` (or `T3CODE_HOME`). `sqlite3` and `jq` come with Omarchy. Resume uses T3's own `t3` command, which T3 installs.
@@ -36,13 +44,13 @@ rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-t3-live/plan.json"   # its 
 
 ## In the bar
 
-> Changed in this copy: the bar and the card are redrawn.
-
 A ring and two or three words: `Running tests`, `Fixing test case`, `Question for you`, `Done`.
 
 - **The ring** has one arc per thread (six at most), each in its state's color. It turns a notch when an agent takes a step, at most every six seconds, and every twelve during a long one. When you are needed it closes into a sign (`?`, `!`, `x`) on a tinted chip; a finish draws a tick.
 - **The words** are a verb and what it is about, from the thread's own newest step that says so shortly: a command's description, a subagent's title, a file, or the opening of a thought. Never the raw command. They stay up for at least six seconds, and only the words that differ roll over.
 - The thread told about is one that needs you, else the one that started working last. Hover for a line about each. A vertical bar shows the ring alone.
+
+Finishes bounce a little and words roll. For plainer motion, `echo functional > ~/.local/state/omarchy/bar-motion`: words fade in place. Nothing moves when Omarchy's animations are off.
 
 ## The card
 
@@ -121,4 +129,4 @@ omarchy plugin validate .
 
 After editing the QML, run `omarchy-restart-shell`. Hot reload can keep the old widget.
 
-MIT licensed.
+MIT licensed, like the original.
