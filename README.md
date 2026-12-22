@@ -4,11 +4,11 @@
 
 A compact island for [T3 Code](https://t3.codes) agents in the [Omarchy](https://omarchy.org) bar.
 
-<p align="center"><img src="docs/island.gif" alt="The island changing state: T3 Working, T3 3 live, a colored mix, T3 Answer, T3 Waiting, T3 Done, T3 Limit, then a mix with a waiting count" width="600"><br><sub><a href="docs/island.mp4">Watch it as video (MP4, 60 fps)</a></sub></p>
+<p align="center"><img src="docs/bar.png" alt="The bar with six threads, a question, a failure, and a finish" width="420"></p>
 
 It speaks the language of T3 Code's own mobile live notification: a ring with one arc per thread, a few words for what the leading one is doing, and a short "Done" when one finishes. Click it for that thread up close and the others below.
 
-<p align="center"><img src="docs/list.gif" alt="The list opening: an approval with Approve, questions with Answer, a failed thread with Resume and Dismiss, a usage limit with On reset and Snooze, and working threads with their current step" width="420"><br><sub><a href="docs/list.mp4">Watch the list as video (MP4): rows reorder live, a question arrives, a thread finishes, a limit is snoozed</a></sub></p>
+<p align="center"><img src="docs/card.png" alt="The card: the leading thread with its turn as a waveform, then a limit that needs you, one that resumes by itself, and a waiting thread" width="471"></p>
 
 ## Philosophy
 
@@ -36,7 +36,7 @@ rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-t3-live/plan.json"   # its 
 
 ## In the bar
 
-> Changed in this copy: the bar and the card are redrawn, so the pictures on this page show the original.
+> Changed in this copy: the bar and the card are redrawn. The colors picture below still shows the original.
 
 A ring and two or three words: `Running tests`, `Fixing test case`, `Question for you`, `Done`.
 

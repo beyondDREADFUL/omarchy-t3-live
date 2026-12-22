@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import vm from "node:vm"
 
 const src = readFileSync(new URL("../Model.js", import.meta.url), "utf8").replace(".pragma library", "")
-const names = "parseHosts parseLine owner planExpired merge count stateKey transitions keys asking markStale chip face glyph summary limitPhase snoozed dismissed actions tooltip toastText readable inkOn contrast phaseColor projectColor prLook t3Palette luminance stepText doingText lead brief briefStep kind barHeight ease stepsOf lastStep newestSaying tipLines prText permText escapeMarkup safeArg elapsed threadUrl"
+const names = "parseHosts parseLine owner planExpired merge count stateKey transitions keys asking markStale glyph limitPhase snoozed dismissed actions toastText readable inkOn contrast phaseColor projectColor prLook t3Palette luminance stepText doingText lead brief briefStep kind barHeight ease stepsOf lastStep newestSaying tipLines prText permText escapeMarkup safeArg elapsed threadUrl"
 const M = vm.runInThisContext(`(() => { ${src}\nreturn { ${names.split(" ").join(", ")} } })()`)
 
 const env = "7262cf01-c98b-4af8-af5f-e943001b545d"
@@ -48,38 +48,12 @@ assert.equal(M.count(merged, "working"), 1)
 // A dropped host: in-flight threads go stale, finished ones leave.
 assert.deepEqual(M.markStale([t("a", "working", 1), t("b", "input", 2), t("c", "done", 1, 2)]).map(x => x.id + ":" + x.state), ["a:stale", "b:stale"])
 
-// The bar chip follows mobile: one thread says its phase, only-working
-// threads say "N live" (9+), and a mix shows each count instead.
-const c = (live, input = 0, perm = 0, stale = 0) => ({ live, input, perm, stale })
-assert.deepEqual(M.chip(c(1)), ["working", "", "working"])
-assert.deepEqual(M.chip(c(0, 1)), ["answer", "", "input"])
-assert.deepEqual(M.chip(c(0, 0, 1)), ["approve", "", "perm"])
-assert.deepEqual(M.chip(c(0, 0, 0, 1)), ["offline", "", "stale"])
-
-// Waiting (T3's sidebar word: a watch, background work, or another thread):
-// its own word, "N waiting" when alone, a muted count in a mix, ranked after
-// working and before done, and never a toast.
-const w = (n, live = 0) => ({ live, input: 0, perm: 0, waiting: n, stale: 0 })
-assert.deepEqual(M.chip(w(1)), ["waiting", "", "waiting"])
-assert.deepEqual(M.chip(w(2)), ["waitingCount", "2", "waiting"])
-assert.equal(M.chip(w(1, 2)), null)
-assert.deepEqual(M.face(w(1, 2), "").filter(x => x.kind === "num").map(x => x.phase + x.arg), ["working2", "waiting1"])
-// The two grays tell themselves apart by glyph; vertical bars stay numbers only.
-assert.deepEqual(M.face({ live: 1, input: 0, perm: 0, waiting: 1, stale: 1 }, "").filter(x => x.kind === "num").map(x => x.icon), ["", M.glyph("waiting"), M.glyph("stale")])
-assert.equal(M.face({ live: 1, input: 0, perm: 0, waiting: 1, stale: 0 }, "", true).filter(x => x.icon).length, 0)
-assert.deepEqual(M.tooltip(w(1, 2)), [["tip.working", 2], ["tip.waiting", 1]])
-assert.deepEqual(M.summary([t("a", "waiting", 1), t("b", "done", 1, 2)]), ["summary.waiting", 1])
-assert.deepEqual(M.summary([t("a", "waiting", 1), t("b", "working", 1)]), ["summary.working", 1])
 assert.deepEqual(M.merge({ "": { env, threads: [t("d", "done", 1, 9), t("w", "waiting", 1), t("x", "working", 1)] } }).map(x => x.id), ["x", "w", "d"])
 assert.equal(M.parseLine(JSON.stringify({ env, threads: [{ id, state: "waiting", step: ["watch_pr", "76"] }] })).threads[0].state, "waiting")
 assert.deepEqual(M.transitions({}, [t("w", "waiting", 1)]), [])
 assert.deepEqual(M.stepText({ type: "watch_pr", detail: "76" }), ["step.watchPr", "76"])
 assert.deepEqual(M.stepText({ type: "wait_thread", detail: "" }), ["step.waitThread", ""])
 assert.deepEqual(M.stepText({ type: "background", detail: "" }), ["step.backgroundAny", ""])
-assert.deepEqual(M.chip(c(3)), ["liveCount", "3", "working"])
-assert.deepEqual(M.chip(c(12)), ["liveCount", "9+", "working"])
-assert.equal(M.chip(c(2, 1)), null)
-assert.equal(M.chip(c(0, 1, 1)), null)
 
 // Failed and limited threads: failure and T3's own recovery are parsed and
 // clipped; junk becomes null.
@@ -107,13 +81,6 @@ assert.equal(M.snoozed(L({ autoResume: false, snooze: true }), early), true)
 assert.equal(M.snoozed(L(), late, { snooze: true }), false)
 assert.equal(M.snoozed(L(), early, undefined), false)
 assert.equal(M.snoozed({ state: "failed", failure: { resetAt: reset } }, early, { snooze: true }), false)
-
-// One failed or limited thread says so; in a mix they share one red count.
-assert.deepEqual(M.chip({ live: 0, input: 0, perm: 0, stale: 0, failed: 1, limited: 0 }), ["failed", "", "failed"])
-assert.deepEqual(M.chip({ live: 0, input: 0, perm: 0, stale: 0, failed: 0, limited: 1 }), ["limit", "", "limited"])
-const mixStop = M.face({ live: 2, input: 0, perm: 0, stale: 0, failed: 1, limited: 1 }, "").filter(x => x.kind === "num")
-assert.deepEqual(mixStop.map(x => x.arg + ":" + x.phase), ["2:working", "2:failed"])
-assert.deepEqual(M.summary([t("a", "working", 1), t("b", "limited", 1, 2)]), ["summary.stopped", 1])
 
 // Every state's buttons: only what that state needs.
 const A = (state, ctx = {}) => M.actions({ state }, Object.assign({ phase: "wait", snoozed: false, ownSnooze: false, resuming: false }, ctx)).map(x => x[0]).join(",")
@@ -145,17 +112,9 @@ assert.deepEqual(M.permText({ askKind: "command", permDetail: "rm -rf build" }),
 assert.deepEqual(M.permText({ askKind: "file-change", permDetail: "/a/b/Hero.tsx" }), ["perm.editFile", "Hero.tsx"])
 assert.deepEqual(M.permText({ askKind: "command", permDetail: "", step: { type: "command_execution", detail: "other" } }), ["perm.command", ""])
 
-// The tooltip names each count.
-assert.deepEqual(M.tooltip({ live: 3, input: 1, perm: 0, stale: 0, failed: 1, limited: 1 }), [["tip.working", 3], ["tip.input", 1], ["tip.stopped", 2]])
-
 // T3 owns a limit it armed itself: no Resume before or after its reset.
 assert.equal(M.limitPhase(L({ autoResume: true, snooze: false }), late, undefined), "t3reset")
 assert.equal(A("limited", { phase: "t3reset" }), "")
-
-// The headline: working means running now; stale-only and snoozed-only say so.
-assert.deepEqual(M.summary([t("s", "stale", 1)], 0), ["summary.stale", 1])
-assert.deepEqual(M.summary([], 2), ["summary.snoozed", 2])
-assert.deepEqual(M.summary([t("w", "working", 1), t("s", "stale", 1)], 0), ["summary.working", 1])
 
 // Theme colors: too-dim colors are lifted to read; button labels pick black or white.
 const pal = { red: "#c38b7b", green: "#87a9b0", yellow: "#6B5E73", blue: "#b59790", magenta: "#c4d8e2", cyan: "#a5a0b6", muted: "#584e51", fg: "#e0e0e0", bg: "#101315" }
@@ -189,28 +148,7 @@ for (const s of ["&lt;b&gt;x&lt;/b&gt;", "&#60;b&#62;", "&#x3c;a href=&quot;u&qu
 const extra = M.parseLine(JSON.stringify({ env, threads: [{ id, state: "working", title: "x", projectColor: "Blue; rm", issue: "#40471" }, { id: id2, state: "working", title: "y", projectColor: "indigo", issue: "<b>1</b>" }] })).threads
 assert.deepEqual(extra.map(x => [x.projectColor, x.issue]), [["", "#40471"], ["indigo", ""]])
 
-// The island face: one word when chip() gives one, colored counts for a mix,
-// the finish word during a flash, and numbers only on a vertical bar.
-const text = f => f.map(x => x.kind === "mark" ? "T3" : x.kind === "sep" ? "·" : x.kind === "glyph" ? "*" : x.kind === "word" ? x.key + (x.arg ? "(" + x.arg + ")" : "") : x.arg).join(" ")
-assert.equal(text(M.face(c(1), "")), "T3 working")
-assert.equal(M.face(c(1), "")[1].phase, "")
-assert.equal(text(M.face(c(3), "")), "T3 liveCount(3)")
-assert.equal(text(M.face(c(3, 1, 1), "")), "T3 3 · 1 · 1")
-assert.deepEqual(M.face(c(3, 1, 1), "").filter(x => x.kind === "num").map(x => x.phase), ["working", "input", "perm"])
-assert.equal(text(M.face(c(0, 1), "")), "T3 answer")
-assert.equal(M.face(c(0, 1), "")[1].phase, "input")
-assert.equal(text(M.face(c(2), "done")), "T3 done")
-assert.equal(text(M.face(c(3, 1), "", true)), "T3 3 1")
-assert.equal(text(M.face(c(1), "failed", true)), "T3 *")
 assert.equal(M.glyph("input"), "󰋗")
-
-// The list's headline, mobile's summary.
-assert.deepEqual(M.summary([t("a", "input", 1), t("b", "perm", 1), t("c", "working", 1)]), ["summary.needYou", 2])
-assert.deepEqual(M.summary([t("a", "working", 1), t("b", "failed", 1, 2)]), ["summary.stopped", 1])
-assert.deepEqual(M.summary([t("a", "working", 1), t("b", "starting", 1)]), ["summary.working", 2])
-assert.deepEqual(M.summary([t("b", "failed", 1, 2), t("c", "done", 1, 2)]), ["summary.finishedStopped", 1])
-assert.deepEqual(M.summary([t("c", "done", 1, 2)]), ["summary.allFinished", 0])
-
 
 // Transitions: a host's next snapshot toasts what newly waits or finishes, once.
 const before = [t("a", "working", 1), t("b", "input", 2)]
@@ -265,11 +203,12 @@ assert.equal(M.lead([mixed[0]], "").id, "f")
 assert.equal(M.lead([], "done"), null)
 // A question is never covered by something else ending.
 assert.equal(M.lead([...mixed, t("q", "input", 1)], "done").id, "q")
-// Threads that agents start (mcp:<uuid>) are threads too; other odd ids are not.
+// Threads that agents or a schedule start are threads too; what a shell could read is not.
 const withId = i => M.parseLine(JSON.stringify({ env, threads: [{ id: i, title: "x", state: "working" }] })).threads.length
 assert.equal(withId("mcp:" + id), 1)
 assert.equal(withId("mcp:x;rm -rf /"), 0)
-assert.equal(withId("a:b:" + id), 0)
+assert.equal(withId("thread:project:mcp%3A" + id + ":" + id), 1)
+for (const bad of ["$(reboot)xx", "`reboot`xx", "aaaaaaaa b", "aaaaaaaa\nb", "-aaaaaaaa", "aaaaaaaa'b", "aaaaaaaa&b", "aaaaaaaa|b"]) assert.equal(withId(bad), 0, bad)
 
 // The bar's few words: a verb and its object, or nothing.
 const brief = x => M.brief(x, 32)

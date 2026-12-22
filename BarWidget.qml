@@ -83,7 +83,7 @@ BarWidget {
 
   // ---- In the bar ----
   // What it says and how far a change has come is the service's; this draws it.
-  readonly property var said: service ? service.said : ({ key: "", phase: "", text: "" })
+  readonly property var said: service ? service.said : ({ key: "", phase: "", tone: "", text: "" })
   readonly property bool shown: service ? service.activeCount > 0 || service.flash !== "" || popupOpen : false
   readonly property bool acceptsUnderFullscreen: true
   // A bar nobody can see is brought up to date without the motion.
@@ -101,8 +101,8 @@ BarWidget {
   readonly property real p: seen && service ? service.p : 1
 
   readonly property color ink: bar ? bar.barForeground : Commons.Color.foreground
-  readonly property bool pressing: ["input", "perm", "failed", "limited"].indexOf(said.phase) !== -1
-  readonly property color tint: phaseOn(said.phase || "working", pal.bg)
+  readonly property bool pressing: ["input", "perm", "failed", "limited"].indexOf(said.tone) !== -1
+  readonly property color tint: phaseOn(said.tone || "working", pal.bg)
 
   readonly property real pad: Style.space(8)
   readonly property real around: mark.size + Style.space(8) + pad * 2
@@ -146,7 +146,7 @@ BarWidget {
       before: root.service ? root.service.saidBefore : ""
       text: root.said.text
       p: root.p
-      color: root.pressing ? root.phaseOn(root.said.phase, root.pal.bg, 4.5) : root.ink
+      color: root.pressing ? root.phaseOn(root.said.tone, root.pal.bg, 4.5) : root.ink
       font.family: root.barFont
       font.pixelSize: Style.font.body
       font.weight: root.pressing ? Font.DemiBold : Font.Normal

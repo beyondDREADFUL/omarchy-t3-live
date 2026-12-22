@@ -4,8 +4,10 @@
 // them under node.
 
 var UUID = /^[0-9a-fA-F-]{8,64}$/
-// Threads that agents start have a prefix: mcp:<uuid>.
-var THREAD = /^(?:[a-z]{1,16}:)?[0-9a-fA-F-]{8,64}$/
+// A thread's id is a uuid, mcp:<uuid> when an agent started it, or
+// thread:project:mcp%3A<uuid>:<uuid> when a schedule did. It goes into a shell
+// line (Resume), so nothing a shell reads is let through.
+var THREAD = /^[A-Za-z0-9][A-Za-z0-9_.:%-]{7,255}$/
 var HOST = /^[A-Za-z0-9_.@][A-Za-z0-9_.@-]*$/
 // The phases of T3's own mobile live notification, by our names:
 // starting, working (running), input, perm (approval), stale, done, failed,
@@ -149,70 +151,9 @@ function markStale(threads) {
     .map(function(t) { return Object.assign({}, t, { state: "stale" }) })
 }
 
-// counts: { live, input, perm, waiting, stale, failed, limited }. One thread,
-// or only working (or only waiting) ones, gets mobile's one-word chip as
-// [i18n key, argument, phase]; a mix gets null, and the bar shows each count.
-function chip(c) {
-  var failed = c.failed || 0, limited = c.limited || 0, waiting = c.waiting || 0
-  var total = c.live + c.input + c.perm + waiting + c.stale + failed + limited
-  var n = function(v) { return v > 9 ? "9+" : String(v) }
-  if (total === 1) {
-    if (c.live) return ["working", "", "working"]
-    if (c.input) return ["answer", "", "input"]
-    if (c.perm) return ["approve", "", "perm"]
-    if (failed) return ["failed", "", "failed"]
-    if (limited) return ["limit", "", "limited"]
-    if (waiting) return ["waiting", "", "waiting"]
-    return ["offline", "", "stale"]
-  }
-  if (total > 1 && total === c.live) return ["liveCount", n(c.live), "working"]
-  if (total > 1 && total === waiting) return ["waitingCount", n(waiting), "waiting"]
-  return null
-}
-
-// The island's face as segments: a T3 mark, then one word (one thread, only
-// working ones, or a finish) or colored counts for a mix. `phase` picks the
-// color; "" is plain. numbersOnly (a vertical bar) never uses words.
-//   1 working -> T3 Working · 3 live -> T3 3 live · mix -> T3 3·1·1 · done -> T3 Done
-function face(c, flash, numbersOnly) {
-  if (flash) return numbersOnly
-    ? [{ kind: "mark", phase: flash }, { kind: "glyph", phase: flash }]
-    : [{ kind: "mark", phase: flash }, { kind: "word", key: flash, arg: "", phase: flash }]
-  var w = numbersOnly ? null : chip(c)
-  if (w) return [{ kind: "mark", phase: w[2] }, { kind: "word", key: w[0], arg: w[1], phase: w[2] === "working" ? "" : w[2] }]
-  var out = [{ kind: "mark", phase: c.live || c.input || c.perm ? "working" : "" }]
-  var n = { live: c.live, input: c.input, perm: c.perm, stopped: (c.failed || 0) + (c.limited || 0), waiting: c.waiting || 0, stale: c.stale }
-  ;[["live", "working"], ["input", "input"], ["perm", "perm"], ["stopped", "failed"], ["waiting", "waiting"], ["stale", "stale"]].forEach(function(p) {
-    if (!(n[p[0]] > 0)) return
-    if (out.length > 1 && !numbersOnly) out.push({ kind: "sep", phase: "" })
-    // Waiting and offline share the muted gray, so each carries its glyph.
-    var icon = !numbersOnly && (p[1] === "waiting" || p[1] === "stale") ? glyph(p[1]) : ""
-    out.push({ kind: "num", arg: String(n[p[0]]), phase: p[1], icon: icon })
-  })
-  return out
-}
-
 // A row's glyph, by phase.
 function glyph(phase) {
   return { working: "󱥸", starting: "󰝦", input: "󰋗", perm: "󰀨", waiting: "󰥔", done: "󰗠", failed: "󰅙", limited: "󰔟", stale: "󰌙" }[phase] || "●"
-}
-
-// The list's headline, mobile's summary: [i18n key, count]. threads are the
-// awake ones; snoozedCount the rest, so a list of only snoozed limits says so.
-function summary(threads, snoozedCount) {
-  var attention = threads.filter(asking).length
-  var failed = threads.filter(stopped).length
-  var working = threads.filter(live).length
-  var stale = count(threads, "stale")
-  var waiting = count(threads, "waiting")
-  if (attention > 0) return ["summary.needYou", attention]
-  if (working + waiting + stale > 0 && failed > 0) return ["summary.stopped", failed]
-  if (working > 0) return ["summary.working", working]
-  if (waiting > 0) return ["summary.waiting", waiting]
-  if (stale > 0) return ["summary.stale", stale]
-  if (failed > 0) return ["summary.finishedStopped", failed]
-  if (snoozedCount > 0) return ["summary.snoozed", snoozedCount]
-  return ["summary.allFinished", 0]
 }
 
 // ---- Colors ----
@@ -336,19 +277,6 @@ function actions(t, ctx) {
     case "t3reset": return []
     default: return [["resumeAt", "arm", "working"], ["snooze", "snooze", ""]]
   }
-}
-
-// The island's tooltip: each count by name, [i18n key, n] pairs.
-function tooltip(c) {
-  var out = []
-  if (c.live) out.push(["tip.working", c.live])
-  if (c.input) out.push(["tip.input", c.input])
-  if (c.perm) out.push(["tip.perm", c.perm])
-  var stoppedN = (c.failed || 0) + (c.limited || 0)
-  if (stoppedN) out.push(["tip.stopped", stoppedN])
-  if (c.waiting) out.push(["tip.waiting", c.waiting])
-  if (c.stale) out.push(["tip.stale", c.stale])
-  return out
 }
 
 // [[title, detail], ...] -> the bar's tooltip, one thread a line.

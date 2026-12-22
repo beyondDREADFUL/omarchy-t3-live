@@ -113,6 +113,7 @@ PopupCard {
   contentWidth: popup.fittedContentWidth(Style.space(380))
   contentHeight: popup.fittedContentHeight(card.implicitHeight, Style.space(560))
   readonly property color surface: Commons.Color.popups.background
+  function toneOf(t) { return service ? service.toneOf(t) : t.state }
   // Quiet text that still reads at 4.5:1 on the card.
   readonly property color quiet: Model.readable(String(Qt.tint(Commons.Color.popups.text, Qt.rgba(surface.r, surface.g, surface.b, 0.42))), String(surface), widget.pal.fg, 4.5)
 
@@ -125,8 +126,9 @@ PopupCard {
     Item {
       id: upclose
       readonly property var t: popup.hero || ({ state: "done", title: "", since: 0, ended: 0, host: "", steps: [] })
-      readonly property color tint: widget.phaseOn(t.state, popup.surface)
-      readonly property bool alert: widget.signOf(t.state) !== "" && t.state !== "done"
+      readonly property string tone: popup.toneOf(t)
+      readonly property color tint: widget.phaseOn(tone, popup.surface)
+      readonly property bool alert: widget.signOf(tone) !== "" && tone !== "done"
       readonly property var steps: Model.stepsOf(t)
       readonly property bool busy: steps.length > 0 && t.state !== "input" && t.state !== "perm"
       width: parent.width
@@ -156,7 +158,7 @@ PopupCard {
             colors: {
               var first = popup.hero ? [popup.hero] : []
               return first.concat(popup.rest.filter(function(t) { return t.state !== "done" })).slice(0, 6)
-                .map(function(t) { return String(widget.phaseOn(t.state, popup.surface)) })
+                .map(function(t) { return String(widget.phaseOn(popup.toneOf(t), popup.surface)) })
             }
             sign: widget.signOf(upclose.t.state)
             tint: upclose.tint
@@ -305,9 +307,10 @@ PopupCard {
         id: row
         required property string json
         readonly property var t: JSON.parse(json)
-        readonly property bool loud: Model.asking(t) || Model.stopped(t) && !dimmed
+        readonly property string tone: popup.toneOf(t)
+        readonly property bool loud: Model.asking(t) || Model.stopped(t) && !dimmed && tone !== "waiting"
         readonly property bool dimmed: !!popup.service && popup.service.isSnoozed(t)
-        readonly property color tint: dimmed ? popup.quiet : widget.phaseOn(t.state, popup.surface)
+        readonly property color tint: dimmed ? popup.quiet : widget.phaseOn(tone, popup.surface)
         width: list.width
         height: Style.space(32)
 

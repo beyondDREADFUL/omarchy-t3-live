@@ -53,7 +53,9 @@ END"
 
 # What the answer depends on, cheap to read: the active runs, the newest change
 # to their steps, active background items, open requests, the threads (how
-# many, their last change) and what providers run in the background. Text that is still streaming in is left out, since nothing is shown of
+# many, their last change) what
+# providers run in the background, and pull requests, whose status T3 updates
+# without touching the thread's time. Text that is still streaming in is left out, since nothing is shown of
 # it. While this is the same as last time, the full query is not run at all.
 sig="(SELECT coalesce(group_concat(r.run_id || r.status || coalesce((
       SELECT max(CASE WHEN i.type = 'reasoning' AND i.status = 'running' THEN '' ELSE i.updated_at END) || max(i.ordinal)
@@ -65,7 +67,9 @@ sig="(SELECT coalesce(group_concat(r.run_id || r.status || coalesce((
     WHERE status IN ('pending', 'running', 'waiting') AND type IN ('dynamic_tool', 'subagent'))
   || '/' || (SELECT coalesce(group_concat(runtime_request_id), '') FROM orchestration_v2_projection_runtime_requests WHERE status = 'pending')
   || '/' || (SELECT count(*) || coalesce(max(updated_at), '') FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL AND archived_at IS NULL)
-  || '/' || (SELECT coalesce(max(updated_at), '') FROM orchestration_v2_projection_provider_threads)"
+  || '/' || (SELECT coalesce(max(updated_at), '') FROM orchestration_v2_projection_provider_threads)
+  || '/' || (SELECT coalesce(group_concat(json_extract(payload_json, '\$.pullRequests')), '') FROM orchestration_v2_projection_threads
+    WHERE deleted_at IS NULL AND archived_at IS NULL AND json_extract(payload_json, '\$.settledAt') IS NULL)"
 
 sql="
 WITH live AS (
@@ -99,7 +103,7 @@ WITH live AS (
   -- Every other item counts as 0, never NULL, so it always breaks the wait.
   HAVING min(coalesce(i.type = 'dynamic_tool' AND (json_extract(i.payload_json, '\$.toolName') IN ('t3_thread_wait', 'mcp__t3-code__t3_thread_wait', 'mcp__t3_code__t3_thread_wait', 'mcp__t3code__t3_thread_wait', 'mcp__t3-code-direct__t3_thread_wait', 'mcp__t3_code_direct__t3_thread_wait', 't3-code.t3_thread_wait', 't3-code:t3_thread_wait', 't3-code/t3_thread_wait', 't3_code.t3_thread_wait', 't3_code:t3_thread_wait', 't3_code/t3_thread_wait', 't3code.t3_thread_wait', 't3code:t3_thread_wait', 't3code/t3_thread_wait', 't3-code-direct.t3_thread_wait', 't3-code-direct:t3_thread_wait', 't3-code-direct/t3_thread_wait', 't3_code_direct.t3_thread_wait', 't3_code_direct:t3_thread_wait', 't3_code_direct/t3_thread_wait', 't3-code · t3_thread_wait', 't3_code · t3_thread_wait', 't3code · t3_thread_wait', 't3-code-direct · t3_thread_wait', 't3_code_direct · t3_thread_wait')
     OR (json_extract(i.payload_json, '\$.toolName') IN ('delegate_task', 'mcp__t3-code__delegate_task', 'mcp__t3_code__delegate_task', 'mcp__t3code__delegate_task', 'mcp__t3-code-direct__delegate_task', 'mcp__t3_code_direct__delegate_task', 't3-code.delegate_task', 't3-code:delegate_task', 't3-code/delegate_task', 't3_code.delegate_task', 't3_code:delegate_task', 't3_code/delegate_task', 't3code.delegate_task', 't3code:delegate_task', 't3code/delegate_task', 't3-code-direct.delegate_task', 't3-code-direct:delegate_task', 't3-code-direct/delegate_task', 't3_code_direct.delegate_task', 't3_code_direct:delegate_task', 't3_code_direct/delegate_task', 't3-code · delegate_task', 't3_code · delegate_task', 't3code · delegate_task', 't3-code-direct · delegate_task', 't3_code_direct · delegate_task') AND json_extract(i.payload_json, '\$.input.mode') = 'wait')), 0)) = 1
-), pend AS MATERIALIZED (
+), pend AS (
   -- T3's pending background work (derivePendingBackgroundWork), only what
   -- holds the thread's completion (backgroundWorkHoldsCompletion, which the
   -- sidebar's "Waiting" uses): subagents and background tool calls always; a
@@ -307,15 +311,15 @@ SELECT json_group_array(json_object('id', id, 'title', substr(title, 1, 120),
   'since', since, 'ended', ended)) FROM rows"
 
 # The database only needs a look when its files changed since the last one, and
-# every minute for what time alone changes (a Done that leaves, a snooze that
-# ends). "seen" is touched right before each look; test and : are built in, so a
+# every minute for what time alone changes (a snooze that ends), or every 15 s
+# while a Done is out, which leaves after two. "seen" is touched right before each look; test and : are built in, so a
 # quiet round starts nothing but sleep.
 # A killed feed cannot tidy up, so the next one does; a live one's is touched
 # every minute.
 find "${TMPDIR:-/tmp}/" -maxdepth 1 -name 't3-live.*' -user "$(id -u)" -mmin +5 -exec rm -f {} + 2>/dev/null
 seen=$(mktemp "${TMPDIR:-/tmp}/t3-live.XXXXXX") || exit 1
 trap 'rm -f "$seen"' EXIT
-trap 'exit 0' HUP INT TERM
+trap 'exit 0' HUP INT TERM PIPE
 ask() { sqlite3 -readonly -noheader -cmd ".timeout 2000" "file:$db?mode=ro" "$1" </dev/null 2>/dev/null; }
 last=
 lastsig=
@@ -323,7 +327,8 @@ tick=0
 fails=0
 while :; do
   full=
-  [ $((tick % 20)) -eq 0 ] && full=1
+  case $last in *'"state":"done"'*) every=5 ;; *) every=20 ;; esac
+  [ $((tick % every)) -eq 0 ] && full=1
   if [ -n "$full" ] || [ "$fails" -gt 0 ] || ! [ "$seen" -nt "$db-wal" ] || ! [ "$seen" -nt "$db" ]; then
     : > "$seen"
     [ -n "$full" ] && lastsig=

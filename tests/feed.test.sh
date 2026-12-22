@@ -88,19 +88,64 @@ got=$(T3CODE_HOME="$home" sh "$here/feed.sh" once | jq -r '[.threads[] | "\(.id[
 want="a=List files b=- c=Read /a/b.qml d=-"
 [ "$got" = "$want" ] || { echo "feed test failed: doing got '$got', want '$want'" >&2; exit 1; }
 
-# It looks again when something it shows changed, and only then.
-T3CODE_HOME="$home" sh "$here/feed.sh" > "$home/out" & feed=$!
+# From here on like T3 has it: a WAL database that is held open, so a change
+# lands in the -wal file and the main one stays as it was.
 db="$home/userdata/statev2.sqlite"
+mkdir "$home/tmp" "$home/late"
+sqlite3 "$db" "UPDATE orchestration_v2_projection_threads SET payload_json = '{}'"
+cp -r "$home/userdata" "$home/late/userdata"
+sqlite3 "$db" "PRAGMA journal_mode = WAL" > /dev/null
+(echo "SELECT count(*) FROM orchestration_v2_projection_threads;"; sleep 50) | sqlite3 "$db" > /dev/null & holder=$!
+late=
+trap 'kill $holder ${feed:-} $late 2>/dev/null || true; rm -rf "$home"' EXIT
+fail() { echo "feed test failed: $1" >&2; exit 1; }
+# A finish with 12 s left leaves by itself, with nothing written to tell it so.
+sqlite3 "$home/late/userdata/statev2.sqlite" "UPDATE orchestration_v2_projection_runs SET status = 'completed', completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-108 seconds') WHERE run_id = 'rd'"
+T3CODE_HOME="$home/late" TMPDIR="$home/late" sh "$here/feed.sh" > "$home/late/out" & late=$!
+
+# It looks again when something it shows changed, and only then. Each part of
+# the fingerprint is changed alone, well within the minute after which it would
+# look anyway.
+touch -d '10 minutes ago' "$home/tmp/t3-live.killed"
+T3CODE_HOME="$home" TMPDIR="$home/tmp" sh "$here/feed.sh" > "$home/out" & feed=$!
+T=eeeeeeee-0000-4000-8000-00000000000
+now() { grep env "$home/out" | tail -1; }
+soon() { # soon <what> <jq test>: true within 8 s
+  n=0
+  until now | jq -e "$2" > /dev/null 2>&1; do n=$((n + 1)); [ $n -lt 40 ] || fail "missed $1"; sleep 0.2; done
+}
 sleep 4
-sqlite3 "$db" "INSERT INTO orchestration_v2_projection_turn_items (thread_id, run_id, ordinal, type, status, updated_at, payload_json) VALUES ('eeeeeeee-0000-4000-8000-00000000000a', 'ra', 4, 'assistant_message', 'running', 'x', '{}')"
+[ -s "$db-wal" ] || [ -e "$db-wal" ] || fail "the test database is not in WAL mode"
+sqlite3 "$db" "INSERT INTO orchestration_v2_projection_turn_items (thread_id, run_id, ordinal, type, status, updated_at, payload_json) VALUES ('${T}a', 'ra', 4, 'assistant_message', 'running', 'x', '{}')"
 sleep 4
-before=$(grep -c env "$home/out")
-sqlite3 "$db" "INSERT INTO orchestration_v2_projection_turn_items (thread_id, run_id, ordinal, type, status, updated_at, payload_json) VALUES ('eeeeeeee-0000-4000-8000-00000000000a', 'ra', 5, 'command_execution', 'completed', 'y', '{\"description\":\"New step\"}')"
-sleep 4
-sqlite3 "$db" "UPDATE orchestration_v2_projection_threads SET archived_at = 'z' WHERE thread_id LIKE '%d'"
-sleep 4
+[ "$(grep -c env "$home/out")" = 1 ] || fail "printed again for text that is still streaming"
+main=$(stat -c %Y "$db" 2>/dev/null || stat -f %m "$db")
+sqlite3 "$db" "INSERT INTO orchestration_v2_projection_turn_items (thread_id, run_id, ordinal, type, status, updated_at, payload_json) VALUES ('${T}a', 'ra', 5, 'command_execution', 'completed', 'y', '{\"description\":\"New step\"}')"
+soon "a new step" '[.threads[].steps[]?[3]] | index("New step")'
+sqlite3 "$db" "UPDATE orchestration_v2_projection_turn_items SET updated_at = 'z', payload_json = '{\"description\":\"Said later\"}' WHERE run_id = 'ra' AND ordinal = 5"
+soon "a step that got its words later" '[.threads[].steps[]?[3]] | index("Said later")'
+sqlite3 "$db" "INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('${T}a', 'q1', NULL, 'user_input', 'pending', '2026-01-01T00:00:00Z')"
+soon "a question" '.threads[] | select(.id[-1:] == "a") | .state == "input"'
+sqlite3 "$db" "UPDATE orchestration_v2_projection_threads SET title = 'Renamed', updated_at = 'x' WHERE thread_id = '${T}b'"
+soon "a new title" '[.threads[].title] | index("Renamed")'
+sqlite3 "$db" "UPDATE orchestration_v2_projection_runs SET status = 'completed', completed_at = '2026-01-01T00:00:01Z' WHERE run_id = 'rc'"
+soon "a turn that ended" '[.threads[].id[-1:]] | index("c") == null'
+sqlite3 "$db" "INSERT INTO orchestration_v2_projection_provider_threads VALUES ('pc', '${T}c', '{\"pendingBackgroundTasks\":[{\"awaited\":true,\"description\":\"Build\"}]}', 'x')"
+soon "awaited background work" '.threads[] | select(.id[-1:] == "c") | .state == "waiting"'
+sqlite3 "$db" "INSERT INTO orchestration_v2_projection_turn_items (thread_id, run_id, ordinal, type, status, updated_at, payload_json) VALUES ('${T}c', 'rc', 9, 'subagent', 'running', 'x', '{\"title\":\"Review\"}')"
+soon "a background subagent" '.threads[] | select(.id[-1:] == "c") | .step[0] == "subagent"'
+sqlite3 "$db" "UPDATE orchestration_v2_projection_threads SET payload_json = '{\"pullRequests\":[{\"number\":5,\"snapshot\":{\"checksState\":\"failure\"}}]}' WHERE thread_id = '${T}b'"
+soon "a pull request whose checks failed" '.threads[] | select(.id[-1:] == "b") | .pr.checks == "failure"'
+sqlite3 "$db" "UPDATE orchestration_v2_projection_threads SET archived_at = 'z' WHERE thread_id = '${T}d'"
+soon "an archived thread" '[.threads[].id[-1:]] | index("d") == null'
+[ "$(stat -c %Y "$db" 2>/dev/null || stat -f %m "$db")" = "$main" ] || fail "the changes did not stay in the -wal file"
+
+grep env "$home/late/out" | head -1 | jq -e '[.threads[].state] | index("done")' > /dev/null || fail "no Done to begin with"
+n=0
+until grep env "$home/late/out" | tail -1 | jq -e '[.threads[].state] | index("done") == null' > /dev/null; do n=$((n + 1)); [ $n -lt 60 ] || fail "a Done stayed too long"; sleep 0.2; done
+
+# It leaves no file behind, and clears what a killed one left.
 kill $feed; wait $feed 2>/dev/null || true
-[ "$before" = 1 ] || { echo "feed test failed: printed $before times before the new step, want 1" >&2; exit 1; }
-[ "$(grep env "$home/out" | tail -1 | grep -c 'New step')" = 1 ] || { echo "feed test failed: missed the new step" >&2; exit 1; }
-[ "$(grep env "$home/out" | tail -1 | jq '.threads | length')" = 3 ] || { echo "feed test failed: missed that a thread was archived" >&2; exit 1; }
+[ -z "$(ls "$home/tmp")" ] || fail "left $(ls "$home/tmp") behind"
+feed=
 echo "feed tests passed"

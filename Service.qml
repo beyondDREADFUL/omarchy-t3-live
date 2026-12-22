@@ -150,6 +150,11 @@ Item {
   function planKey(t) { return t.env + "|" + t.id }
   function planFor(t) { return root.plan[planKey(t)] }
   function limitPhase(t) { return Model.limitPhase(t, root.now, planFor(t)) }
+  // The state a thread is colored by. A limit that resumes on its own, by T3 or
+  // by a plan here, asks nothing of you: it waits, and is no alarm.
+  function toneOf(t) {
+    return t.state === "limited" && ["t3", "t3reset", "armed"].indexOf(limitPhase(t)) !== -1 ? "waiting" : t.state
+  }
   function isSnoozed(t) { return Model.snoozed(t, root.now, planFor(t)) }
   // Sent and waiting for its machine, or still queued behind another send.
   function isResuming(t) {
@@ -328,7 +333,7 @@ Item {
       var v = data[key]
       // Environment|thread, or host|thread from before plans followed the
       // machine (adoptLegacyPlans moves those when any route reports it).
-      if (!/^[A-Za-z0-9_.@-]*\|(?:[a-z]{1,16}:)?[0-9a-fA-F-]{8,64}$/.test(key) || !v || typeof v !== "object") return
+      if (!/^[A-Za-z0-9_.@-]*\|[A-Za-z0-9][A-Za-z0-9_.:%-]{7,255}$/.test(key) || !v || typeof v !== "object") return
       plan[key] = { resetAt: typeof v.resetAt === "number" ? v.resetAt : 0, ended: typeof v.ended === "number" ? v.ended : 0,
         resume: v.resume === true, snooze: v.snooze === true,
         dismissed: typeof v.dismissed === "number" ? v.dismissed : 0 }
@@ -487,16 +492,16 @@ Item {
   // Worked out once here, however many monitors show it.
   readonly property var leading: Model.lead(awakeThreads, flash)
   readonly property var wanted: leading && (flash === "" || leading.state === flash || Model.asking(leading))
-    ? { key: leading.env + leading.id + leading.state, phase: leading.state, text: root.briefOf(leading) }
-    : { key: flash, phase: flash, text: flash !== "" ? strings.t(flash) : "" }
+    ? { key: leading.env + leading.id + leading.state, phase: leading.state, tone: root.toneOf(leading), text: root.briefOf(leading) }
+    : { key: flash, phase: flash, tone: flash, text: flash !== "" ? strings.t(flash) : "" }
   readonly property string wantedText: JSON.stringify(wanted)
-  property var said: ({ key: "", phase: "", text: "" })
+  property var said: ({ key: "", phase: "", tone: "", text: "" })
   property string saidBefore: ""
   property real movedAt: 0
   // One color per thread for the ring, the leading one first.
   readonly property string arcPhases: (leading ? [leading] : [])
     .concat(awakeThreads.filter(function(t) { return t !== leading && t.state !== "done" }))
-    .slice(0, 6).map(function(t) { return t.state }).join(",")
+    .slice(0, 6).map(root.toneOf).join(",")
   // Any thread's newest step: the ring turns because something happened.
   readonly property real beat: awakeThreads.reduce(function(sum, t) { var s = Model.lastStep(t); return sum + (s ? s.start : 0) }, 0)
   signal news()

@@ -14,7 +14,6 @@ Item {
   property string sign: ""
   property color tint: "white"
   property color signInk: "black"
-  property string signFont: ""
   property real stroke: Math.max(2, size / 8)
   // Where the ring has turned to; whoever owns it moves it.
   property real turn: 0
