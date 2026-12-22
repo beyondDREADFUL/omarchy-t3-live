@@ -30,7 +30,9 @@ Item {
   readonly property real gap: count < 2 ? 50 : (stroke * 2.1) / reach * 180 / Math.PI
 
   // The glide is an animator's: it runs where the ring is drawn, on every frame
-  // of the screen, and costs no script.
+  // of the screen, and costs no script. The fades are plain animations: an
+  // animator started in a window that is not shown yet may never finish, and
+  // would leave the ring unseen.
   property bool made: false
   property real turned: 0
   Component.onCompleted: { turned = turn; spinner.rotation = turn % 360; made = true; settle() }
@@ -56,7 +58,7 @@ Item {
   onTintChanged: settle()
   onSolidChanged: {
     settle()
-    if (!solid && made && Style.duration(100) > 0) { lingers = true; fade.restart() }
+    if (!solid && made && live && Style.duration(100) > 0) { lingers = true; fade.restart() }
   }
   Timer { id: fade; interval: 220; onTriggered: ring.lingers = false }
 
@@ -77,8 +79,8 @@ Item {
       border.color: ring.tint
       ParallelAnimation {
         running: true
-        ScaleAnimator { target: wave; from: 1; to: 1.9; duration: Style.duration(620); easing.type: Easing.OutCubic }
-        OpacityAnimator { target: wave; from: 0.7; to: 0; duration: Style.duration(620); easing.type: Easing.OutCubic }
+        NumberAnimation { target: wave; property: "scale"; from: 1; to: 1.9; duration: Style.duration(620); easing.type: Easing.OutCubic }
+        NumberAnimation { target: wave; property: "opacity"; from: 0.7; to: 0; duration: Style.duration(620); easing.type: Easing.OutCubic }
         onFinished: ripple.active = false
       }
     }
@@ -90,7 +92,7 @@ Item {
     // Under the disc it stays, so the one fades into the other.
     opacity: ring.solid ? 0 : 1
     visible: !ring.solid || ring.lingers || opacity > 0
-    Behavior on opacity { OpacityAnimator { duration: Style.duration(200) } }
+    Behavior on opacity { NumberAnimation { duration: Style.duration(200) } }
 
     Repeater {
       model: ring.count
@@ -106,9 +108,9 @@ Item {
         Behavior on ink { ColorAnimation { duration: Style.duration(200) } }
         anchors.fill: parent
         preferredRendererType: Shape.CurveRenderer
-        opacity: ring.made ? 0 : 1
+        opacity: ring.made && ring.live ? 0 : 1
         Component.onCompleted: opacity = 1
-        Behavior on opacity { OpacityAnimator { duration: Style.duration(260) } }
+        Behavior on opacity { NumberAnimation { duration: Style.duration(260) } }
         ShapePath {
           fillColor: "transparent"
           strokeColor: arc.ink
@@ -147,8 +149,8 @@ Item {
       property bool shows: false
       onShowsChanged: { scale = shows ? 1 : 0.7; opacity = shows ? 1 : 0 }
       Behavior on color { ColorAnimation { duration: Style.duration(200) } }
-      Behavior on opacity { OpacityAnimator { duration: Style.duration(disc.shows ? 120 : 200) } }
-      Behavior on scale { ScaleAnimator { duration: Style.duration(260); easing.type: Easing.Bezier; easing.bezierCurve: ring.signCurve } }
+      Behavior on opacity { NumberAnimation { duration: Style.duration(disc.shows ? 120 : 200) } }
+      Behavior on scale { NumberAnimation { duration: Style.duration(260); easing.type: Easing.Bezier; easing.bezierCurve: ring.signCurve } }
       // A tick is drawn from its short end.
       property real pen: ring.face === "check" ? 0 : 1
       Behavior on pen { SequentialAnimation { PauseAnimation { duration: Style.duration(100) } NumberAnimation { duration: Style.duration(240); easing.type: Easing.OutCubic } } }

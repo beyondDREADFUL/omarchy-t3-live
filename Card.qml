@@ -166,6 +166,7 @@ PopupCard {
             tint: upclose.tint
             signInk: Model.inkOn(String(upclose.tint))
             turn: popup.service ? popup.service.turn : 0
+            live: popup.visible
             signCurve: popup.spring
 
             // What kind of step it is on, in the middle.
