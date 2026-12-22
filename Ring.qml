@@ -3,8 +3,7 @@ import QtQuick.Shapes
 import qs.Commons
 
 // The mark: a ring with one arc per thread, each in its state's color, that
-// turns a notch when an agent takes a step. A thread alone is a whole circle
-// with a dot in orbit: an open arc looked like progress that stopped short. When something is over or needs
+// turns a notch when an agent takes a step. When something is over or needs
 // you it closes into a disc with a sign on it.
 Item {
   id: ring
@@ -25,8 +24,9 @@ Item {
   readonly property bool solid: sign !== ""
   readonly property real reach: (size - stroke) / 2
   // Round caps reach into the gap, so it is measured from their ends.
-  readonly property bool alone: !solid && count === 1
-  readonly property real gap: (stroke * 2.1) / reach * 180 / Math.PI
+  // One arc alone gets a little more, so its turning shows, but not so much
+  // that the ring looks empty.
+  readonly property real gap: count < 2 ? 50 : (stroke * 2.1) / reach * 180 / Math.PI
 
   implicitWidth: size
   implicitHeight: size
@@ -52,33 +52,8 @@ Item {
     }
   }
 
-  Loader {
-    active: ring.alone
-    anchors.fill: parent
-    sourceComponent: Item {
-      rotation: ring.turn
-      Rectangle {
-        anchors.fill: parent
-        anchors.margins: ring.stroke * 0.25
-        radius: width / 2
-        color: "transparent"
-        border.width: ring.stroke * 0.75
-        border.color: ring.colors[0] || "transparent"
-        opacity: 0.5
-        antialiasing: true
-      }
-      Rectangle {
-        width: ring.stroke * 2.5; height: width; radius: width / 2
-        x: (parent.width - width) / 2
-        y: ring.stroke * 0.625 - height / 2
-        color: ring.colors[0] || "transparent"
-        antialiasing: true
-      }
-    }
-  }
-
   Repeater {
-    model: ring.solid || ring.alone ? 0 : ring.count
+    model: ring.solid ? 0 : ring.count
     Shape {
       id: arc
       required property int index
