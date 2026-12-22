@@ -328,7 +328,7 @@ Item {
       var v = data[key]
       // Environment|thread, or host|thread from before plans followed the
       // machine (adoptLegacyPlans moves those when any route reports it).
-      if (!/^[A-Za-z0-9_.@-]*\|[0-9a-fA-F-]{8,64}$/.test(key) || !v || typeof v !== "object") return
+      if (!/^[A-Za-z0-9_.@-]*\|(?:[a-z]{1,16}:)?[0-9a-fA-F-]{8,64}$/.test(key) || !v || typeof v !== "object") return
       plan[key] = { resetAt: typeof v.resetAt === "number" ? v.resetAt : 0, ended: typeof v.ended === "number" ? v.ended : 0,
         resume: v.resume === true, snooze: v.snooze === true,
         dismissed: typeof v.dismissed === "number" ? v.dismissed : 0 }
@@ -486,7 +486,7 @@ Item {
   // ---- What the bars say ----
   // Worked out once here, however many monitors show it.
   readonly property var leading: Model.lead(awakeThreads, flash)
-  readonly property var wanted: leading
+  readonly property var wanted: leading && (flash === "" || leading.state === flash || Model.asking(leading))
     ? { key: leading.env + leading.id + leading.state, phase: leading.state, text: root.briefOf(leading) }
     : { key: flash, phase: flash, text: flash !== "" ? strings.t(flash) : "" }
   readonly property string wantedText: JSON.stringify(wanted)

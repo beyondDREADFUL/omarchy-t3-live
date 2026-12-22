@@ -6,13 +6,13 @@ A compact island for [T3 Code](https://t3.codes) agents in the [Omarchy](https:/
 
 <p align="center"><img src="docs/island.gif" alt="The island changing state: T3 Working, T3 3 live, a colored mix, T3 Answer, T3 Waiting, T3 Done, T3 Limit, then a mix with a waiting count" width="600"><br><sub><a href="docs/island.mp4">Watch it as video (MP4, 60 fps)</a></sub></p>
 
-It speaks the language of T3 Code's own mobile live notification: one word when one thread is running, colored counts when several are, and a short "Done" when one finishes. Click it for the list.
+It speaks the language of T3 Code's own mobile live notification: a ring with one arc per thread, a few words for what the leading one is doing, and a short "Done" when one finishes. Click it for that thread up close and the others below.
 
 <p align="center"><img src="docs/list.gif" alt="The list opening: an approval with Approve, questions with Answer, a failed thread with Resume and Dismiss, a usage limit with On reset and Snooze, and working threads with their current step" width="420"><br><sub><a href="docs/list.mp4">Watch the list as video (MP4): rows reorder live, a question arrives, a thread finishes, a limit is snoozed</a></sub></p>
 
 ## Philosophy
 
-- **A glance, not a dashboard.** The bar says one thing: what your agents are doing, in one word or a few colored numbers. Nothing loops or blinks; it moves only when something changes, and it disappears when nothing needs you.
+- **A glance, not a dashboard.** The bar says one thing: what your agents are doing, in a ring and a few words. Nothing loops or blinks; it moves only when something changes, and it disappears when nothing needs you.
 - **Choose, then go.** The list is for deciding where to go next: one row per thread, one line of what is happening now, and only the buttons that state needs.
 - **Decisions happen where the context is.** Answering a question, approving a command or settling a thread needs the whole thread, so those open it in T3 Code. The list only does what needs no context: resume, wait for a limit, snooze, dismiss.
 - **Mirror T3, don't fork it.** Its words, its colors, its resume message. It reads T3's state and never writes it; the only thing it keeps is a small plan file whose entries end on their own.

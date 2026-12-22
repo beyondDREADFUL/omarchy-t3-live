@@ -263,6 +263,13 @@ assert.equal(M.lead([...mixed, t("q", "input", 1)], "").id, "q")
 assert.equal(M.lead(mixed, "done").id, "d")
 assert.equal(M.lead([mixed[0]], "").id, "f")
 assert.equal(M.lead([], "done"), null)
+// A question is never covered by something else ending.
+assert.equal(M.lead([...mixed, t("q", "input", 1)], "done").id, "q")
+// Threads that agents start (mcp:<uuid>) are threads too; other odd ids are not.
+const withId = i => M.parseLine(JSON.stringify({ env, threads: [{ id: i, title: "x", state: "working" }] })).threads.length
+assert.equal(withId("mcp:" + id), 1)
+assert.equal(withId("mcp:x;rm -rf /"), 0)
+assert.equal(withId("a:b:" + id), 0)
 
 // The bar's few words: a verb and its object, or nothing.
 const brief = x => M.brief(x, 32)

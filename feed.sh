@@ -52,8 +52,8 @@ says="CASE i.type
 END"
 
 # What the answer depends on, cheap to read: the active runs, the newest change
-# to their steps, active background items, open requests and the threads' last
-# change. Text that is still streaming in is left out, since nothing is shown of
+# to their steps, active background items, open requests, the threads (how
+# many, their last change) and what providers run in the background. Text that is still streaming in is left out, since nothing is shown of
 # it. While this is the same as last time, the full query is not run at all.
 sig="(SELECT coalesce(group_concat(r.run_id || r.status || coalesce((
       SELECT max(CASE WHEN i.type = 'reasoning' AND i.status = 'running' THEN '' ELSE i.updated_at END) || max(i.ordinal)
@@ -64,7 +64,8 @@ sig="(SELECT coalesce(group_concat(r.run_id || r.status || coalesce((
   || '/' || (SELECT count(*) || coalesce(max(updated_at), '') FROM orchestration_v2_projection_turn_items
     WHERE status IN ('pending', 'running', 'waiting') AND type IN ('dynamic_tool', 'subagent'))
   || '/' || (SELECT coalesce(group_concat(runtime_request_id), '') FROM orchestration_v2_projection_runtime_requests WHERE status = 'pending')
-  || '/' || (SELECT coalesce(max(updated_at), '') FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL AND archived_at IS NULL)"
+  || '/' || (SELECT count(*) || coalesce(max(updated_at), '') FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL AND archived_at IS NULL)
+  || '/' || (SELECT coalesce(max(updated_at), '') FROM orchestration_v2_projection_provider_threads)"
 
 sql="
 WITH live AS (
@@ -309,6 +310,9 @@ SELECT json_group_array(json_object('id', id, 'title', substr(title, 1, 120),
 # every minute for what time alone changes (a Done that leaves, a snooze that
 # ends). "seen" is touched right before each look; test and : are built in, so a
 # quiet round starts nothing but sleep.
+# A killed feed cannot tidy up, so the next one does; a live one's is touched
+# every minute.
+find "${TMPDIR:-/tmp}/" -maxdepth 1 -name 't3-live.*' -user "$(id -u)" -mmin +5 -exec rm -f {} + 2>/dev/null
 seen=$(mktemp "${TMPDIR:-/tmp}/t3-live.XXXXXX") || exit 1
 trap 'rm -f "$seen"' EXIT
 trap 'exit 0' HUP INT TERM

@@ -15,7 +15,7 @@
   },
   "barWidget": {
     "displayName": "T3 Live",
-    "description": "A compact island worded like T3 mobile's live notification: T3 Working, T3 3 live, or T3 3·1·1 for a mix, and T3 Done when one finishes. Click for each thread; questions and approvals have a button that opens the thread.",
+    "description": "A ring with one arc per thread and a few words for what the leading one is doing. Click for each thread; questions and approvals have a button that opens the thread.",
     "category": "AI",
     "allowMultiple": false,
     "defaultSection": "right",

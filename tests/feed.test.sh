@@ -16,7 +16,7 @@ CREATE TABLE orchestration_v2_projection_runs (run_id TEXT, thread_id TEXT, ordi
 CREATE TABLE orchestration_v2_projection_turn_items (thread_id TEXT, run_id TEXT, node_id TEXT, ordinal INT, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT);
 CREATE TABLE orchestration_v2_projection_runtime_requests (thread_id TEXT, runtime_request_id TEXT, node_id TEXT, kind TEXT, status TEXT, created_at TEXT);
 CREATE TABLE orchestration_v2_projection_nodes (node_id TEXT, payload_json TEXT);
-CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id TEXT, thread_id TEXT, payload_json TEXT);
+CREATE TABLE orchestration_v2_projection_provider_threads (provider_thread_id TEXT, thread_id TEXT, payload_json TEXT, updated_at TEXT);
 CREATE TABLE projection_projects (project_id TEXT, title TEXT, project_icon_json TEXT);
 
 INSERT INTO orchestration_v2_projection_threads (thread_id, title, project_id, payload_json)
@@ -97,7 +97,10 @@ sleep 4
 before=$(grep -c env "$home/out")
 sqlite3 "$db" "INSERT INTO orchestration_v2_projection_turn_items (thread_id, run_id, ordinal, type, status, updated_at, payload_json) VALUES ('eeeeeeee-0000-4000-8000-00000000000a', 'ra', 5, 'command_execution', 'completed', 'y', '{\"description\":\"New step\"}')"
 sleep 4
+sqlite3 "$db" "UPDATE orchestration_v2_projection_threads SET archived_at = 'z' WHERE thread_id LIKE '%d'"
+sleep 4
 kill $feed; wait $feed 2>/dev/null || true
 [ "$before" = 1 ] || { echo "feed test failed: printed $before times before the new step, want 1" >&2; exit 1; }
 [ "$(grep env "$home/out" | tail -1 | grep -c 'New step')" = 1 ] || { echo "feed test failed: missed the new step" >&2; exit 1; }
+[ "$(grep env "$home/out" | tail -1 | jq '.threads | length')" = 3 ] || { echo "feed test failed: missed that a thread was archived" >&2; exit 1; }
 echo "feed tests passed"

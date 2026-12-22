@@ -4,6 +4,8 @@
 // them under node.
 
 var UUID = /^[0-9a-fA-F-]{8,64}$/
+// Threads that agents start have a prefix: mcp:<uuid>.
+var THREAD = /^(?:[a-z]{1,16}:)?[0-9a-fA-F-]{8,64}$/
 var HOST = /^[A-Za-z0-9_.@][A-Za-z0-9_.@-]*$/
 // The phases of T3's own mobile live notification, by our names:
 // starting, working (running), input, perm (approval), stale, done, failed,
@@ -41,7 +43,7 @@ function parseLine(line) {
   var threads = []
   for (var i = 0; i < data.threads.length && threads.length < 50; i++) {
     var t = data.threads[i]
-    if (!t || typeof t.id !== "string" || !UUID.test(t.id) || STATES.indexOf(t.state) === -1) continue
+    if (!t || typeof t.id !== "string" || !THREAD.test(t.id) || STATES.indexOf(t.state) === -1) continue
     var step = Array.isArray(t.step) ? { type: clip(t.step[0], 40), detail: clip(t.step[1], 160) } : null
     // Left as they came: most are never looked at, so stepOf() checks each when
     // it is, and nothing else may read them.
@@ -549,11 +551,14 @@ function barHeight(ms) {
 // the bar never hops between two working threads.
 function lead(threads, flash) {
   var first = function(test) { return threads.filter(test)[0] || null }
+  // A question outranks the moment something else ends.
+  var asks = first(asking)
+  if (asks) return asks
   if (flash) {
     var ended = first(function(t) { return t.state === flash })
     if (ended) return ended
   }
-  return first(asking) || first(live) || first(function(t) { return t.state === "waiting" })
+  return first(live) || first(function(t) { return t.state === "waiting" })
     || first(stopped) || first(function(t) { return t.state === "stale" })
 }
 
