@@ -99,6 +99,11 @@ BarWidget {
     onTriggered: root.now = Date.now()
   }
 
+  // Local addition: in the playful preset a finish springs in. Asked when it
+  // happens, since a binding on flash may not have caught up yet.
+  BarMotion { id: motion }
+  function cheering() { return motion.playful && root.flash === "done" }
+
   // ---- The island's size ----
   // One animated length is both the island and the space the bar keeps for
   // it, so they never disagree. It grows at once, so a longer label has room
@@ -110,16 +115,20 @@ BarWidget {
   property real span: 0
   onTargetSpanChanged: {
     spanAnim.stop()
-    spanAnim.waitMs = targetSpan < span ? Style.duration(110) : 0
+    spanAnim.waitMs = targetSpan < span ? Style.duration(root.cheering() ? 80 : 110) : 0
     spanAnim.to = targetSpan
+    spanAnim.ms = root.cheering() ? 360 : 180
+    spanAnim.curve = root.cheering() ? motion.spring : Style.easeOut
     spanAnim.start()
   }
   SequentialAnimation {
     id: spanAnim
     property int waitMs: 0
     property real to: 0
+    property int ms: 180
+    property var curve: Style.easeOut
     PauseAnimation { duration: spanAnim.waitMs }
-    NumberAnimation { target: root; property: "span"; to: spanAnim.to; duration: Style.duration(180); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
+    NumberAnimation { target: root; property: "span"; to: spanAnim.to; duration: Style.duration(spanAnim.ms); easing.type: Easing.Bezier; easing.bezierCurve: spanAnim.curve }
   }
 
   visible: shown || span > 0.5
@@ -136,8 +145,11 @@ BarWidget {
   property var faceB: []
   property bool showA: true
   onFaceKeyChanged: {
+    var next = showA ? faceBItem : faceAItem
+    next.waitMs = root.cheering() ? 80 : 150
     if (showA) { faceB = faceNow; showA = false }
     else { faceA = faceNow; showA = true }
+    if (root.cheering()) next.springIn()
   }
   Component.onCompleted: { faceA = faceNow; syncRows() }
 
@@ -176,19 +188,29 @@ BarWidget {
     verticalItemAlignment: Grid.AlignVCenter
     opacity: shown ? 1 : 0
     scale: shown ? 1 : 0.94
+    property int waitMs: 150
+    property real drop: 0
+    transform: Translate { y: face.drop }
+    function springIn() { springAnim.restart() }
+    SequentialAnimation {
+      id: springAnim
+      PropertyAction { target: face; property: "drop"; value: Style.space(12) }
+      PauseAnimation { duration: Style.duration(face.waitMs) }
+      NumberAnimation { target: face; property: "drop"; to: 0; duration: Style.duration(360); easing.type: Easing.Bezier; easing.bezierCurve: motion.spring }
+    }
     // Out first (110 ms); in (170 ms) once the island has grown to fit. Asked of
     // the target: `shown` still holds its old value when these start.
     Behavior on opacity {
       id: fadeIn
       SequentialAnimation {
-        PauseAnimation { duration: fadeIn.targetValue === 1 ? Style.duration(150) : 0 }
+        PauseAnimation { duration: fadeIn.targetValue === 1 ? Style.duration(face.waitMs) : 0 }
         NumberAnimation { duration: Style.duration(fadeIn.targetValue === 1 ? 170 : 110); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
       }
     }
     Behavior on scale {
       id: growIn
       SequentialAnimation {
-        PauseAnimation { duration: growIn.targetValue === 1 ? Style.duration(150) : 0 }
+        PauseAnimation { duration: growIn.targetValue === 1 ? Style.duration(face.waitMs) : 0 }
         NumberAnimation { duration: Style.duration(growIn.targetValue === 1 ? 170 : 110); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
       }
     }

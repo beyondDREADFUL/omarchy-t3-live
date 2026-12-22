@@ -428,11 +428,17 @@ Item {
     return new Date(ms).toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), Locale.ShortFormat)
   }
 
+  BarMotion { id: motion }
+
+  function showFlash(state) {
+    root.flash = state
+    flashTimer.restart()
+    // Playful: the pet is happy for you. Quiet when there is no pet.
+    if (state === "done" && motion.playful) Util.execArgv(["omarchy-shell", "-q", "gusthx.agents-pet", "celebrate"])
+  }
+
   function announce(t, still) {
-    if (t.state === "done" || t.state === "failed" || t.state === "limited") {
-      root.flash = t.state
-      flashTimer.restart()
-    }
+    if (t.state === "done" || t.state === "failed" || t.state === "limited") root.showFlash(t.state)
     if (!root.notify) return
     var took = Model.elapsed((t.ended || Date.now()) - t.since)
     var open = ["--action", strings.t("open"), "sh", root.openPath, t.env, t.id]
@@ -534,6 +540,8 @@ Item {
   ShellIpc {
     target: "siam.t3-live"
     function toggle(): void { root.toggleRequested() }
+    // Shows a finish without a thread finishing, for `bar-motion demo`.
+    function demoFinish(): void { root.showFlash("done") }
     function status(): string {
       return JSON.stringify({ live: root.liveCount, input: root.inputCount, perm: root.permCount, waiting: root.waitingCount, stale: root.staleCount,
         failed: root.failedCount, limited: root.limitedCount, plan: root.plan, threads: root.threads })
