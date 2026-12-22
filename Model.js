@@ -25,6 +25,9 @@ function clip(value, max) {
 }
 
 function time(value) {
+  // Most threads have no end yet, and Qt tries every date format it knows on an
+  // empty text: 1 to 5 ms each time, more than all the rest of a line together.
+  if (typeof value !== "string" || !/^\d{4}-\d\d-\d\d/.test(value)) return 0
   var ms = Date.parse(value)
   return isNaN(ms) ? 0 : ms
 }
@@ -40,6 +43,9 @@ function parseLine(line) {
     var t = data.threads[i]
     if (!t || typeof t.id !== "string" || !UUID.test(t.id) || STATES.indexOf(t.state) === -1) continue
     var step = Array.isArray(t.step) ? { type: clip(t.step[0], 40), detail: clip(t.step[1], 160) } : null
+    // Left as they came: most are never looked at, so stepOf() checks each when
+    // it is, and nothing else may read them.
+    var steps = Array.isArray(t.steps) ? t.steps.slice(-36) : []
     var pr = t.pr && typeof t.pr === "object" && Number.isInteger(t.pr.n) && t.pr.n > 0
       ? { n: t.pr.n, state: clip(t.pr.state, 20), checks: clip(t.pr.checks, 20), review: clip(t.pr.review, 40) }
       : null
@@ -62,6 +68,7 @@ function parseLine(line) {
       permDetail: clip(t.permDetail, 160),
       question: clip(t.question, 300),
       step: step,
+      steps: steps,
       pr: pr,
       since: time(t.since),
       ended: time(t.ended)
@@ -342,6 +349,14 @@ function tooltip(c) {
   return out
 }
 
+// [[title, detail], ...] -> the bar's tooltip, one thread a line.
+function tipLines(pairs) {
+  var cut = function(s, max) { return s.length > max ? s.slice(0, max - 1).trim() + "…" : s }
+  var lines = pairs.slice(0, 8).map(function(p) { return toastText(cut(plain(p[0]), 40) + (p[1] ? "  ·  " + cut(plain(p[1]), 60) : "")) })
+  if (pairs.length > 8) lines.push("+" + (pairs.length - 8))
+  return lines.join("\n")
+}
+
 // What a state change is about, so a change toasts once: a new question gets
 // a new `since`, a new finish a new `ended`.
 function stateKey(t) {
@@ -379,6 +394,167 @@ function stepText(step) {
     case "assistant_message": return ["step.writing", ""]
     default: return ["", ""]
   }
+}
+
+// ---- What a working thread is doing, in plain words ----
+
+// Verbs that open a command's description ("Read the data model"), so every
+// line speaks in one voice ("Reading the data model"). A word that isn't
+// listed is left as written, other languages included.
+var VERBS = ("add,analyze,append,apply,ask,audit,back,benchmark,build,calculate,capture,check,clean,clear,clone,close,collect,commit,compare,"
+  + "compile,compute,confirm,convert,copy,correct,count,crawl,crop,create,debug,delete,deploy,describe,detect,diff,dig,disable,display,download,draw,drop,dump,edit,"
+  + "enable,examine,execute,explore,export,extract,fetch,filter,find,finish,fix,format,generate,get,grep,identify,import,inspect,install,"
+  + "investigate,kill,launch,link,list,load,locate,lock,log,look,make,map,measure,merge,migrate,move,open,parse,patch,ping,plot,poll,prepare,"
+  + "print,probe,profile,publish,pull,push,put,query,read,rebuild,record,refresh,reload,remove,rename,render,replace,reproduce,rerun,reset,"
+  + "resize,restart,restore,restyle,resolve,retry,review,rewrite,run,sample,save,scan,schedule,screenshot,search,see,send,set,show,skip,sort,split,start,stop,strip,"
+  + "summarize,swap,switch,sync,tag,take,test,tighten,time,trace,trim,try,turn,uninstall,update,upgrade,upload,use,validate,verify,view,wait,watch,wire,write").split(",")
+var DOUBLED = "commit,crop,debug,dig,drop,get,log,map,plot,put,rerun,reset,run,scan,set,skip,split,stop,strip,swap,tag,trim".split(",")
+// Later verbs follow ("Take the lock and build it" -> "...and building it"),
+// but only those that are hardly ever nouns ("and test results").
+var CLEAR = "add,apply,build,calculate,capture,check,compare,compile,confirm,copy,create,delete,deploy,extract,fetch,find,fix,generate,get,"
+  + "inspect,install,launch,make,open,print,read,reload,remove,render,replace,restart,run,save,see,send,take,update,validate,verify,write"
+CLEAR = CLEAR.split(",")
+function ing(verb) {
+  return DOUBLED.indexOf(verb) !== -1 ? verb + verb.slice(-1) + "ing" : /[^e]e$/.test(verb) ? verb.slice(0, -1) + "ing" : verb + "ing"
+}
+function gerund(text) {
+  var m = /^([A-Za-z]+)(?=[\s,]|$)/.exec(text), verb = m ? m[1].toLowerCase() : ""
+  if (VERBS.indexOf(verb) === -1) return text
+  var first = ing(verb)
+  return first.charAt(0).toUpperCase() + first.slice(1) + text.slice(m[0].length)
+    .replace(/((?:,? and|,? then|,) )([a-z]+)(?= )/g, function(all, join, word) { return CLEAR.indexOf(word) === -1 ? all : join + ing(word) })
+}
+
+function plain(text) {
+  return String(text || "").replace(/[`*]+/g, "").replace(/\s+/g, " ").trim()
+}
+function basename(path) { return path.replace(/\/+$/, "").split("/").pop() }
+
+// A thought's opening clause: "I'm checking the gate, which..." -> "Checking
+// the gate". A clause of a word or two says too little, so it runs on.
+function clause(text) {
+  var s = plain(text).replace(/^I['’]m\s+/, "")
+  var at = /[.!?;:,](?=\s|$)|\s[–—-]\s/g, m
+  while ((m = at.exec(s))) if (m.index >= 14) { s = s.slice(0, m.index); break }
+  // A cut inside a bracket takes the whole bracket with it.
+  s = s.replace(/\s*\([^)]*$/, "").replace(/[.!?;:,]+$/, "")
+  return s.charAt(0).toUpperCase() + s.slice(1)
+}
+
+// One raw step of the feed, checked and clipped like every other field.
+function stepOf(raw) {
+  var ok = Array.isArray(raw)
+  return { type: ok ? clip(raw[0], 40) : "", start: ok && raw[1] > 0 ? Number(raw[1]) : 0, end: ok && raw[2] > 0 ? Number(raw[2]) : 0, text: ok ? clip(raw[3], 160) : "" }
+}
+function stepsOf(t) { return ((t && t.steps) || []).map(stepOf).filter(function(s) { return s.start > 0 }) }
+function lastStep(t) { return t && t.steps && t.steps.length ? stepOf(t.steps[t.steps.length - 1]) : null }
+
+// The newest step with something to say; a file read only when nothing else has.
+function newestSaying(steps) {
+  var read = null
+  for (var i = steps.length - 1; i >= 0; i--) {
+    var s = stepOf(steps[i])
+    if (s.text === "") continue
+    if (s.type !== "tool_title") return s
+    read = read || s
+  }
+  return read
+}
+
+// The step as [i18n key, argument]; the key is "" when the text is already a
+// whole line, and both are "" when nothing readable is known.
+function doingText(doing) {
+  var d = doing ? plain(doing.text) : ""
+  if (d === "") return ["", ""]
+  switch (doing.type) {
+    case "command_execution": return ["", gerund(d)]
+    case "reasoning": return ["", clause(d)]
+    case "subagent": return ["step.subagent", d]
+    case "file_change": return ["step.edit", basename(d)]
+    case "web_search":
+      var site = /^https?:\/\/(?:www\.)?([^\/?#]+)/i.exec(d)
+      return site ? ["step.read", site[1]] : ["step.searchFor", d]
+    case "tool_title":
+      if (d.indexOf("Read ") === 0) return ["step.read", basename(d.slice(5))]
+      if (d.indexOf("Skill: ") === 0) return ["step.skill", d.slice(7)]
+  }
+  return ["", ""]
+}
+
+// A line cut down to the few words the bar has room for: a verb and what it is
+// about, without articles, ending on a whole phrase ("Checking the shell log
+// for widget errors" -> "Checking shell log"). "" when that leaves too little
+// to say anything ("Checking whether it..."), so an earlier step can speak.
+var SMALL = "for,from,to,and,with,in,on,at,of,by,through,into,over,out,up,against,without,via,as,or,but,then,so,after,before,between,across,per,about,not,vs".split(",")
+var TURNS = "whether,if,which,that,how,what,why,where,when,while,who,since,because,is,are,was,were,has,have,does,do,can,gets,it,i,them,there,there's".split(",")
+var EMPTY = "noting,noticing,realizing,thinking,wondering,assuming,seeing,considering,weighing,leaning,sticking,deciding,confirming,waiting,hoping,now".split(",")
+function has(list, word) { return list.indexOf(word.toLowerCase().replace(/[,;:.]+$/, "")) !== -1 }
+function brief(text, max) {
+  var s = plain(text), going = /^Going to ([a-z]+)\b(.*)$/i.exec(s)
+  if (going) s = has(VERBS, going[1]) ? gerund(going[1].charAt(0).toUpperCase() + going[1].slice(1) + going[2]) : going[1].charAt(0).toUpperCase() + going[1].slice(1) + going[2]
+  var words = s.split(" ").filter(function(w, i) { return i === 0 || !/^(the|a|an|my|its|their|this|these|those|your|user's)$/i.test(w) })
+  // Thinking aloud, not doing.
+  if (has(EMPTY, words[0]) && (words.length < 3 || has(TURNS, words[1]) || !/ing$/i.test(words[0]) || has(EMPTY, words[0]) && /^(noting|noticing|realizing|thinking|wondering|assuming)$/i.test(words[0]))) return ""
+  var out = []
+  for (var i = 0; i < words.length; i++) {
+    if (i > 0 && has(TURNS, words[i])) break
+    if (i >= 3 && has(SMALL, words[i])) break
+    // Too long to finish: half a phrase says less than an earlier step does.
+    if (out.concat(words[i]).join(" ").length > max) return ""
+    // A path or a code name says nothing at a glance.
+    if (i > 0 && /[\/\\={}<>|$]|^\.|\w\.\w+\.\w|_\w+_/.test(words[i])) return ""
+    out.push(words[i])
+    if (i >= 1 && /[,;:]$/.test(words[i])) break
+  }
+  while (out.length > 1 && has(SMALL, out[out.length - 1])) out.pop()
+  var line = out.join(" ").replace(/[,;:.]+$/, "")
+  return out.length < 2 || (line.match(/"/g) || []).length % 2 ? "" : line
+}
+
+// One burst of motion, 0..1, eased: quick to start, settling without a bounce.
+function ease(p) { var q = 1 - Math.max(0, Math.min(1, p)); return 1 - q * q * q }
+
+// What kind of work a step is; the panel colors its bars by it.
+function kind(type) {
+  return { reasoning: "think", file_change: "edit", web_search: "look", file_search: "look", tool_title: "look" }[type] || "run"
+}
+// The newest of the last few steps that has something short to say, as
+// [i18n key, argument] or ["", words]; null when none does.
+function briefStep(steps, max) {
+  for (var i = steps.length - 1; i >= 0 && i >= steps.length - 10; i--) {
+    var s = stepOf(steps[i]), d = doingText(s)
+    if (s.type === "subagent") {
+      var job = plain(s.text).split(/[:,;(]/)[0].trim()
+      if (job !== "" && job.length <= max) return ["", gerund(job)]
+      continue
+    }
+    if (s.type === "file_change" || s.type === "tool_title") { if (d[1] !== "" && d[1].length <= max - 8) return d; continue }
+    if (s.type === "web_search") return ["step.search", ""]
+    var words = d[0] === "" && d[1] !== "" ? brief(d[1], max) : ""
+    if (words !== "") return ["", words]
+  }
+  return null
+}
+
+// A step's bar, 0..1, by how long it took: a second is small, two minutes full.
+// Logarithmic, or one long step would flatten all the others.
+function barHeight(ms) {
+  return Math.max(0.08, Math.min(1, Math.log(1 + Math.max(0, ms) / 1000) / Math.log(121)))
+}
+
+// The thread the bar tells about: one that needs you, else the one that
+// started working last, then one that waits. A stopped thread stays listed
+// for hours, so it leads only when nothing moves. threads come from merge(),
+// whose order within a group only changes when a thread starts or ends, so
+// the bar never hops between two working threads.
+function lead(threads, flash) {
+  var first = function(test) { return threads.filter(test)[0] || null }
+  if (flash) {
+    var ended = first(function(t) { return t.state === flash })
+    if (ended) return ended
+  }
+  return first(asking) || first(live) || first(function(t) { return t.state === "waiting" })
+    || first(stopped) || first(function(t) { return t.state === "stale" })
 }
 
 // A pull request as an i18n key: the one thing worth knowing about it now.

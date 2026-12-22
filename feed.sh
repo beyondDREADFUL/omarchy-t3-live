@@ -13,6 +13,11 @@
 #     "permDetail", the command or file a perm thread asks about
 #     "step",       [type, detail] of a working thread's latest item, or of what
 #                   a waiting one waits on
+#     "steps",      a working thread's last 36 steps this turn, oldest first, as
+#                   [type, startedMs, endedMs (0 while it runs), text (what it is
+#                   doing in plain words, see $says below, or "")]. Times are
+#                   when things happened, never "so far": a line is only printed
+#                   when something changed.
 #     "pr",         {n, state, checks, review} of its newest pull request
 #     "issue",      its first linked issue, as T3 shows it ("#40471")
 #     "projectColor" the project's T3 icon color name ("gray", "blue", ...)
@@ -31,10 +36,48 @@ env=$(cat "$data/environment-id" 2>/dev/null)
 case "$env" in *[!0-9a-fA-F-]*|"") echo "feed.sh: no T3 Code data in $data" >&2; exit 1 ;; esac
 command -v sqlite3 >/dev/null || { echo "feed.sh: sqlite3 is not installed" >&2; exit 1; }
 
+# What a step says in plain words, or NULL: a command's own description, a
+# subagent's title, the file being edited, the search, or a thought that opens
+# with "I'm <doing something>". Never the raw command. A step that has only just
+# started often has no text yet, so the newest step that has some is used.
+says="CASE i.type
+  WHEN 'command_execution' THEN substr(json_extract(i.payload_json, '\$.description'), 1, 200)
+  WHEN 'subagent' THEN substr(json_extract(i.payload_json, '\$.title'), 1, 200)
+  WHEN 'file_change' THEN substr(json_extract(i.payload_json, '\$.fileName'), -120)
+  WHEN 'web_search' THEN substr(json_extract(i.payload_json, '\$.patterns[0]'), 1, 200)
+  WHEN 'reasoning' THEN CASE WHEN json_extract(i.payload_json, '\$.streaming') IS NOT 1
+    AND substr(json_extract(i.payload_json, '\$.text'), 1, 4) IN ('I''m ', 'I’m ')
+    AND substr(json_extract(i.payload_json, '\$.text'), 5, instr(substr(json_extract(i.payload_json, '\$.text'), 5), ' ') - 1) LIKE '%ing'
+    THEN substr(json_extract(i.payload_json, '\$.text'), 1, 240) END
+END"
+
+# What the answer depends on, cheap to read: the active runs, the newest change
+# to their steps, active background items, open requests and the threads' last
+# change. Text that is still streaming in is left out, since nothing is shown of
+# it. While this is the same as last time, the full query is not run at all.
+sig="(SELECT coalesce(group_concat(r.run_id || r.status || coalesce((
+      SELECT max(CASE WHEN i.type = 'reasoning' AND i.status = 'running' THEN '' ELSE i.updated_at END) || max(i.ordinal)
+      FROM orchestration_v2_projection_turn_items i
+      WHERE i.run_id = r.run_id AND i.type NOT IN ('assistant_message', 'user_message', 'checkpoint')
+        AND i.ordinal > (SELECT max(m.ordinal) FROM orchestration_v2_projection_turn_items m WHERE m.run_id = r.run_id) - 90), '')), '')
+    FROM orchestration_v2_projection_runs r WHERE r.status IN ('queued', 'preparing', 'starting', 'running', 'waiting'))
+  || '/' || (SELECT count(*) || coalesce(max(updated_at), '') FROM orchestration_v2_projection_turn_items
+    WHERE status IN ('pending', 'running', 'waiting') AND type IN ('dynamic_tool', 'subagent'))
+  || '/' || (SELECT coalesce(group_concat(runtime_request_id), '') FROM orchestration_v2_projection_runtime_requests WHERE status = 'pending')
+  || '/' || (SELECT coalesce(max(updated_at), '') FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL AND archived_at IS NULL)"
+
 sql="
 WITH live AS (
   SELECT thread_id, min(coalesce(json_extract(payload_json, '\$.startedAt'), requested_at)) AS since,
          max(status IN ('running', 'waiting')) AS running
+  FROM orchestration_v2_projection_runs
+  WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+  GROUP BY thread_id
+), cur AS (
+  -- The run a live thread is on now (a queued one only if nothing runs), so an
+  -- earlier turn's steps never describe this one. The bare column comes from
+  -- the row holding the max().
+  SELECT thread_id, run_id, max((status = 'running') * 1000000 + ordinal) AS pick
   FROM orchestration_v2_projection_runs
   WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
   GROUP BY thread_id
@@ -55,7 +98,7 @@ WITH live AS (
   -- Every other item counts as 0, never NULL, so it always breaks the wait.
   HAVING min(coalesce(i.type = 'dynamic_tool' AND (json_extract(i.payload_json, '\$.toolName') IN ('t3_thread_wait', 'mcp__t3-code__t3_thread_wait', 'mcp__t3_code__t3_thread_wait', 'mcp__t3code__t3_thread_wait', 'mcp__t3-code-direct__t3_thread_wait', 'mcp__t3_code_direct__t3_thread_wait', 't3-code.t3_thread_wait', 't3-code:t3_thread_wait', 't3-code/t3_thread_wait', 't3_code.t3_thread_wait', 't3_code:t3_thread_wait', 't3_code/t3_thread_wait', 't3code.t3_thread_wait', 't3code:t3_thread_wait', 't3code/t3_thread_wait', 't3-code-direct.t3_thread_wait', 't3-code-direct:t3_thread_wait', 't3-code-direct/t3_thread_wait', 't3_code_direct.t3_thread_wait', 't3_code_direct:t3_thread_wait', 't3_code_direct/t3_thread_wait', 't3-code · t3_thread_wait', 't3_code · t3_thread_wait', 't3code · t3_thread_wait', 't3-code-direct · t3_thread_wait', 't3_code_direct · t3_thread_wait')
     OR (json_extract(i.payload_json, '\$.toolName') IN ('delegate_task', 'mcp__t3-code__delegate_task', 'mcp__t3_code__delegate_task', 'mcp__t3code__delegate_task', 'mcp__t3-code-direct__delegate_task', 'mcp__t3_code_direct__delegate_task', 't3-code.delegate_task', 't3-code:delegate_task', 't3-code/delegate_task', 't3_code.delegate_task', 't3_code:delegate_task', 't3_code/delegate_task', 't3code.delegate_task', 't3code:delegate_task', 't3code/delegate_task', 't3-code-direct.delegate_task', 't3-code-direct:delegate_task', 't3-code-direct/delegate_task', 't3_code_direct.delegate_task', 't3_code_direct:delegate_task', 't3_code_direct/delegate_task', 't3-code · delegate_task', 't3_code · delegate_task', 't3code · delegate_task', 't3-code-direct · delegate_task', 't3_code_direct · delegate_task') AND json_extract(i.payload_json, '\$.input.mode') = 'wait')), 0)) = 1
-), pend AS (
+), pend AS MATERIALIZED (
   -- T3's pending background work (derivePendingBackgroundWork), only what
   -- holds the thread's completion (backgroundWorkHoldsCompletion, which the
   -- sidebar's "Waiting" uses): subagents and background tool calls always; a
@@ -215,6 +258,21 @@ WITH live AS (
       WHERE i.thread_id = t.thread_id
       ORDER BY i.ordinal DESC LIMIT 1
     ) END AS step,
+    CASE WHEN x.ended IS NULL THEN (
+      SELECT json_group_array(json(s.step)) FROM (
+        SELECT json_array(
+            CASE WHEN i.type = 'dynamic_tool' AND json_extract(i.payload_json, '\$.title') LIKE 'Read %' THEN 'tool_title' ELSE i.type END,
+            CAST(round((julianday(json_extract(i.payload_json, '\$.startedAt')) - 2440587.5) * 86400000) AS INTEGER),
+            coalesce(CAST(round((julianday(json_extract(i.payload_json, '\$.completedAt')) - 2440587.5) * 86400000) AS INTEGER), 0),
+            coalesce(replace(substr(CASE WHEN i.type = 'dynamic_tool' THEN CASE WHEN json_extract(i.payload_json, '\$.title') LIKE 'Read %'
+              THEN json_extract(i.payload_json, '\$.title') END ELSE $says END, 1, 160), char(10), ' '), '')) AS step
+        FROM (SELECT i.* FROM cur c JOIN orchestration_v2_projection_turn_items i ON i.run_id = c.run_id
+          WHERE c.thread_id = t.thread_id
+            AND i.type IN ('reasoning', 'command_execution', 'dynamic_tool', 'file_change', 'file_search', 'web_search', 'subagent', 'compaction')
+            AND i.ordinal > (SELECT max(m.ordinal) FROM orchestration_v2_projection_turn_items m WHERE m.run_id = c.run_id) - 90
+          ORDER BY i.ordinal DESC LIMIT 36) i
+        ORDER BY i.ordinal) s
+    ) END AS steps,
     (SELECT json_object('n', json_extract(value, '\$.number'),
         'state', json_extract(value, '\$.snapshot.state'),
         'checks', json_extract(value, '\$.snapshot.checksState'),
@@ -244,31 +302,51 @@ SELECT json_group_array(json_object('id', id, 'title', substr(title, 1, 120),
   'failure', CASE WHEN failure IS NULL THEN NULL ELSE json_object('class', json_extract(failure, '\$.class'),
     'message', substr(json_extract(failure, '\$.message'), 1, 200), 'resetAt', json_extract(failure, '\$.resetAt')) END,
   'recovery', json(recovery),
-  'question', substr(question, 1, 300), 'step', json(step), 'pr', json(pr),
-  'since', since, 'ended', ended)) FROM rows;"
+  'question', substr(question, 1, 300), 'step', json(step), 'steps', json(steps), 'pr', json(pr),
+  'since', since, 'ended', ended)) FROM rows"
 
+# The database only needs a look when its files changed since the last one, and
+# every minute for what time alone changes (a Done that leaves, a snooze that
+# ends). "seen" is touched right before each look; test and : are built in, so a
+# quiet round starts nothing but sleep.
+seen=$(mktemp "${TMPDIR:-/tmp}/t3-live.XXXXXX") || exit 1
+trap 'rm -f "$seen"' EXIT
+trap 'exit 0' HUP INT TERM
+ask() { sqlite3 -readonly -noheader -cmd ".timeout 2000" "file:$db?mode=ro" "$1" </dev/null 2>/dev/null; }
 last=
+lastsig=
 tick=0
 fails=0
 while :; do
-  # A busy database waits up to 2 s. A query that keeps failing (T3 changed
-  # its schema, the file is gone) ends the feed, so the bar shows this machine
-  # as out of date instead of its last snapshot as if it were live.
-  if rows=$(sqlite3 -readonly -noheader -cmd ".timeout 2000" "file:$db?mode=ro" "$sql" </dev/null 2>/dev/null) && [ -n "$rows" ]; then
-    fails=0
-  else
-    fails=$((fails + 1))
-    [ "$fails" -ge 3 ] && { echo "feed.sh: cannot read $db" >&2; exit 2; }
-    rows=$last
-  fi
-  if [ -n "$rows" ] && [ "$rows" != "$last" ]; then
-    printf '{"env":"%s","threads":%s}\n' "$env" "$rows" || exit 0
-    last=$rows
+  full=
+  [ $((tick % 20)) -eq 0 ] && full=1
+  if [ -n "$full" ] || [ "$fails" -gt 0 ] || ! [ "$seen" -nt "$db-wal" ] || ! [ "$seen" -nt "$db" ]; then
+    : > "$seen"
+    [ -n "$full" ] && lastsig=
+    # A busy database waits up to 2 s. A query that keeps failing (T3 changed
+    # its schema, the file is gone) ends the feed, so the bar shows this machine
+    # as out of date instead of its last snapshot as if it were live.
+    rows=
+    # The fingerprint is asked for alone: just reading the full query's text
+    # costs sqlite as much as answering this. It is taken first, so a change in
+    # between is seen next time rather than missed.
+    if now=$(ask "SELECT $sig;") && [ -n "$now" ] && { [ "$now" = "$lastsig" ] || { rows=$(ask "$sql;") && [ -n "$rows" ]; }; }; then
+      fails=0
+      lastsig=$now
+    else
+      fails=$((fails + 1))
+      [ "$fails" -ge 3 ] && { echo "feed.sh: cannot read $db" >&2; exit 2; }
+      rows=
+    fi
+    if [ -n "$rows" ] && [ "$rows" != "$last" ]; then
+      printf '{"env":"%s","threads":%s}\n' "$env" "$rows" || exit 0
+      last=$rows
+    fi
   fi
   [ "$1" = once ] && exit 0
   # A blank line every 30 s: once the reader (the bar, or ssh) is gone the
   # write fails and the loop ends instead of running on the remote host.
   tick=$((tick + 1))
-  [ $((tick % 15)) -eq 0 ] && { printf '\n' || exit 0; }
-  sleep 2
+  [ $((tick % 10)) -eq 0 ] && { printf '\n' || exit 0; }
+  sleep 3
 done

@@ -34,48 +34,21 @@ omarchy plugin remove siam.t3-live
 rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-t3-live/plan.json"   # its plan file, if you want it gone too
 ```
 
-## The island
+## In the bar
 
-<img src="docs/states.png" alt="Island states: T3 Working, T3 3 live, T3 3·1·1, T3 Answer, T3 Waiting, T3 Done, T3 Limit, and a mix of five counts with the waiting glyph" width="300" align="right">
+> Changed in this copy: the bar and the card are redrawn, so the pictures on this page show the original.
 
-- `T3 Working`: one thread is running.
-- `T3 3 live`: only running threads.
-- `T3 3·1·1`: a mix, as counts in T3's phase colors: running (sky), questions (indigo), approvals (amber), stopped (red), waiting and offline (gray). Hover for the names.
-- `T3 Answer` / `T3 Approve`: the one thread needs you.
-- `T3 Waiting` / `T3 2 waiting`: T3's own "Waiting": the turn ended, but the thread still watches a pull request whose checks are running (a deploy, CI) or that it waits to merge, has background work it is waiting for (a delegated thread, a task it will resume after), or waits on another thread. A dev server left running doesn't count, as in T3. It isn't done, so it never says Done while it waits; when the wait ends with its work finished it says Done, and if that work was cancelled it just leaves the list.
-- `T3 Failed` / `T3 Limit` / `T3 Offline`: the one thread stopped, hit a usage limit, or its machine stopped answering.
-- `T3 Done`: shown for a few seconds when a thread finishes; a waiting question or approval is never covered by it.
+A ring and two or three words: `Running tests`, `Fixing test case`, `Question for you`, `Done`.
 
-Nothing running and nothing stopped: the island fades out and gives its space back. It never animates on its own; it only moves when something changes.
+- **The ring** has one arc per thread (six at most), each in its state's color. It turns a notch when an agent takes a step, at most every six seconds, and every twelve during a long one. When you are needed it closes into a sign (`?`, `!`, `x`) on a tinted chip; a finish draws a tick.
+- **The words** are a verb and what it is about, from the thread's own newest step that says so shortly: a command's description, a subagent's title, a file, or the opening of a thought. Never the raw command. They stay up for at least six seconds, and only the words that differ roll over.
+- The thread told about is one that needs you, else the one that started working last. Hover for a line about each. A vertical bar shows the ring alone.
 
-<br clear="right">
+## The card
 
-## The list
+Click for the leading thread up close: what it is doing, for how long, and its turn as a waveform. One bar per step, the last 36 of them, taller the longer it took (logarithmic) and colored by the kind of work: gray for thinking, blue for commands and tools, green for edits, violet for reading and the web. The newest grows while it runs. Point at a bar to see what that step was.
 
-One row per thread: the title, one line of what is happening now, and a line with its project (in the project's T3 color), its machine, its pull request (colored by state: open, failing, merged, closed) and its linked issue, each with its own icon. Each state shows only the buttons it needs:
-
-| State | The line under the title | Buttons |
-| --- | --- | --- |
-| Working, starting | Its current step: `Editing Hero.tsx`, `$ pnpm test` | none (elapsed time) |
-| Waiting | What it waits on: `Watching PR #76`, `Subagent: Watch the deploy`, `Waiting on another thread` | none (time waiting) |
-| Question | The question | **Answer**: opens the thread in T3 |
-| Approval | What it wants: `Wants to run: pnpm test` | **Approve**: opens the thread in T3 |
-| Failed | The error | **Resume**, **Dismiss** |
-| Usage limit | `Resets 4:00 PM` | **On reset** (resume when it resets), **Snooze** (hide until then) |
-| Usage limit, resume planned | `Resumes 4:00 PM` | **Cancel**, **Snooze** |
-| Usage limit, T3 will resume it | `Resumes 4:00 PM` | **Snooze** (none once it has reset) |
-| Usage limit, reset | `Limit reset` | **Resume**, **Dismiss** |
-| Snoozed | `Snoozed until 4:00 PM`, dimmed, at the end | **Wake** (only for snoozes made here) |
-| Offline | `Machine not answering`, for 10 minutes | none |
-| Done | `Finished in 12:04`, for 2 minutes | none |
-
-Clicking a row opens its thread in T3. A long list scrolls inside a card about eight rows tall, and the headline comes back the moment you scroll up.
-
-<p align="center"><img src="docs/scroll.gif" alt="A long list scrolling down, then back up a little: the headline slides back in over the rows" width="334"><br><sub><a href="docs/scroll.mp4">Watch it as video (MP4)</a></sub></p>
-
-Every state in one long list, from the top and from the end:
-
-<p align="center"><img src="docs/all-states.png" alt="The top of a long list (approvals, a question, limits with On reset and Snooze, a failure with Resume and Dismiss, working threads) and its end (working threads on another machine, two waiting threads, a finished one, a snoozed limit with Wake)" width="700"></p>
+Its buttons are the ones its state needs (Answer, Approve, Resume, Dismiss, On reset, Snooze), and clicking it opens the thread in T3. The other threads are slim rows: click one to bring it up close, or its arrow to go straight to T3.
 
 ## What it does, and what it leaves out
 
@@ -130,7 +103,7 @@ bindd = SUPER ALT, T, T3 agents, exec, omarchy-shell siam.t3-live toggle
 
 ## How it works
 
-`feed.sh` reads T3 Code's database (opened read-only) every 2 seconds and prints a line only when something changes. It runs once on this machine, and on each ssh host over one long-lived `ssh host sh -s`. If its query keeps failing (T3 changed its database), it stops, and that machine shows as offline instead of frozen. All bars share one set of feeds.
+`feed.sh` reads T3 Code's database (opened read-only) at most every 3 seconds, only when its files changed, and in full only when something shown changed; it prints a line only then. It runs once on this machine, and on each ssh host over one long-lived `ssh host sh -s`. If its query keeps failing (T3 changed its database), it stops, and that machine shows as offline instead of frozen. All bars share one set of feeds.
 
 ## Limits
 

@@ -422,10 +422,140 @@ Item {
     onLoaded: root.loadPlan(text())
   }
 
+  // ---- What a thread says ----
+  // One line of what is happening now, for the bar, the list and the tooltip.
+  function detailOf(t) {
+    var say = function(p) { return p[0] === "" ? p[1] : p[1] !== "" ? strings.t(p[0]).arg(p[1]) : strings.t(p[0]) }
+    var s = root
+    switch (t.state) {
+      case "input": return t.question !== "" ? t.question.replace(/\s+/g, " ") : strings.t("heading.input")
+      case "perm": return say(Model.permText(t))
+      case "stale": return strings.t("heading.stale")
+      case "done": return strings.t("finishedIn").arg(Model.elapsed(t.ended - t.since))
+      case "starting": return strings.t("heading.starting")
+      case "failed":
+        if (s && s.isResuming(t)) return strings.t("resuming")
+        return (t.failure && t.failure.message) || strings.t("failedAfter").arg(Model.elapsed(t.ended - t.since))
+      case "limited":
+        if (!s) return strings.t("limit")
+        if (s.isResuming(t)) return strings.t("resuming")
+        var reset = root.clock(t.failure ? t.failure.resetAt : 0)
+        if (s.isSnoozed(t)) return strings.t("snoozedUntil").arg(reset)
+        switch (s.limitPhase(t)) {
+          case "reset": return strings.t("limitReset")
+          case "t3":
+          case "t3reset":
+          case "armed": return strings.t("resumesAt").arg(reset)
+        }
+        return strings.t("resetsAt").arg(reset)
+      case "waiting": return say(Model.stepText(t.step))
+    }
+    // Working. Without a description, only steps that read as words: never the
+    // raw command, or a tool's internal name.
+    var line = say(Model.doingText(Model.newestSaying(t.steps || [])))
+    if (line !== "") return line
+    var raw = t.step && ["reasoning", "assistant_message", "web_search", "file_change"].indexOf(t.step.type) !== -1
+    return raw ? say(Model.stepText(t.step)) : strings.t("working")
+  }
+
+  // One step of the waveform, in words.
+  function stepLine(s) {
+    var d = Model.doingText(s)
+    if (d[0] !== "") return strings.t(d[0]).arg(d[1])
+    return d[1] !== "" ? d[1] : strings.t("kind." + Model.kind(s.type))
+  }
+
+  // The same in two or three words, for the bar and the slim rows.
+  function briefOf(t) {
+    switch (t.state) {
+      case "input": return strings.t("heading.input")
+      case "perm": return strings.t("perm.other")
+      case "failed": return root.isResuming(t) ? strings.t("resuming") : strings.t("failed")
+      case "stale": return strings.t("offline")
+      case "done": return strings.t("done")
+      case "limited": return root.detailOf(t)
+      case "starting": return strings.t("heading.starting")
+      case "waiting": return t.step && t.step.type === "watch_pr" ? root.detailOf(t) : strings.t("waiting")
+    }
+    var steps = t.steps || []
+    var words = Model.briefStep(steps, 32)
+    if (words) return words[0] === "" ? words[1] : words[1] !== "" ? strings.t(words[0]).arg(words[1]) : strings.t(words[0])
+    return steps.length && Model.lastStep(t).type === "reasoning" ? strings.t("step.thinking") : strings.t("working")
+  }
+
+  // ---- What the bars say ----
+  // Worked out once here, however many monitors show it.
+  readonly property var leading: Model.lead(awakeThreads, flash)
+  readonly property var wanted: leading
+    ? { key: leading.env + leading.id + leading.state, phase: leading.state, text: root.briefOf(leading) }
+    : { key: flash, phase: flash, text: flash !== "" ? strings.t(flash) : "" }
+  readonly property string wantedText: JSON.stringify(wanted)
+  property var said: ({ key: "", phase: "", text: "" })
+  property string saidBefore: ""
+  property real movedAt: 0
+  // One color per thread for the ring, the leading one first.
+  readonly property string arcPhases: (leading ? [leading] : [])
+    .concat(awakeThreads.filter(function(t) { return t !== leading && t.state !== "done" }))
+    .slice(0, 6).map(function(t) { return t.state }).join(",")
+  // Any thread's newest step: the ring turns because something happened.
+  readonly property real beat: awakeThreads.reduce(function(sum, t) { var s = Model.lastStep(t); return sum + (s ? s.start : 0) }, 0)
+  signal news()
+
+  // A working thread takes a step every second or two, faster than anyone
+  // reads. So words and ring move together, in one short burst, at most every
+  // six seconds; between bursts nothing is drawn at all. Another thread, a
+  // question or a finish shows at once.
+  readonly property int holdMs: 6000
+  onWantedTextChanged: root.say()
+  onBeatChanged: root.say()
+  property real saidBeat: 0
+  function say() {
+    // Nothing left to tell: it fades out with its last words on it.
+    if (wanted.key === "") return
+    var fresh = wanted.key !== said.key
+    if (!fresh && wanted.text === said.text && beat === saidBeat) return
+    var wait = fresh ? 0 : movedAt + holdMs - Date.now()
+    if (wait > 0) { if (!holdTimer.running) { holdTimer.interval = wait; holdTimer.start() } return }
+    holdTimer.stop()
+    var calls = wanted.phase !== said.phase && ["input", "perm", "done"].indexOf(wanted.phase) !== -1 && said.key !== ""
+    saidBefore = said.text
+    said = wanted
+    saidBeat = beat
+    move()
+    if (calls) news()
+  }
+  Timer { id: holdTimer; onTriggered: root.say() }
+  // A long quiet step still shows it is alive, a notch now and then.
+  Timer {
+    interval: 12000
+    repeat: true
+    running: root.eyes > 0 && root.liveCount > 0
+    onTriggered: if (Date.now() - root.movedAt > 11000) { root.saidBefore = root.said.text; root.move() }
+  }
+
+  // The burst: 0..1 in six steps, twenty-five a second, which is plenty for a
+  // mark this small and a fifth of what a 120 Hz animation would draw.
+  // eyes: how many bars can be seen; with none, it is simply over.
+  property int eyes: 0
+  property real p: 1
+  property real turnFrom: 0
+  property real turnTo: 0
+  readonly property real turn: turnFrom + (turnTo - turnFrom) * Model.ease(p)
+  function move() {
+    movedAt = Date.now()
+    turnFrom = turnTo % 360
+    if (liveCount > 0) turnTo = turnFrom + (arcPhases.indexOf(",") < 0 ? 120 : 360 / arcPhases.split(",").length)
+    else turnTo = turnFrom
+    p = eyes > 0 && Style.duration(100) > 0 ? 0 : 1
+  }
+  Timer { interval: 40; repeat: true; running: root.p < 1; onTriggered: root.p = root.p > 0.8 ? 1 : root.p + 1 / 6 }
+
   // ---- Toasts ----
 
   function clock(ms) {
-    return new Date(ms).toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), Locale.ShortFormat)
+    // "11:00 PM" comes with a narrow space the bar's font lacks, and the
+    // stand-in font would lift the whole line.
+    return new Date(ms).toLocaleTimeString(Qt.locale(Commons.I18n.formatLocale), Locale.ShortFormat).replace(/[\u202f\u00a0]/g, " ")
   }
 
   BarMotion { id: motion }

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import vm from "node:vm"
 
 const src = readFileSync(new URL("../Model.js", import.meta.url), "utf8").replace(".pragma library", "")
-const names = "parseHosts parseLine owner planExpired merge count stateKey transitions keys asking markStale chip face glyph summary limitPhase snoozed dismissed actions tooltip toastText readable inkOn contrast phaseColor projectColor prLook t3Palette luminance stepText prText permText escapeMarkup safeArg elapsed threadUrl"
+const names = "parseHosts parseLine owner planExpired merge count stateKey transitions keys asking markStale chip face glyph summary limitPhase snoozed dismissed actions tooltip toastText readable inkOn contrast phaseColor projectColor prLook t3Palette luminance stepText doingText lead brief briefStep kind barHeight ease stepsOf lastStep newestSaying tipLines prText permText escapeMarkup safeArg elapsed threadUrl"
 const M = vm.runInThisContext(`(() => { ${src}\nreturn { ${names.split(" ").join(", ")} } })()`)
 
 const env = "7262cf01-c98b-4af8-af5f-e943001b545d"
@@ -226,6 +226,72 @@ assert.deepEqual(M.stepText({ type: "dynamic_tool", detail: "mcp__t3-code__t3_pr
 assert.deepEqual(M.stepText({ type: "reasoning", detail: "" }), ["step.thinking", ""])
 assert.deepEqual(M.stepText({ type: "checkpoint", detail: "" }), ["", ""])
 assert.deepEqual(M.stepText(null), ["", ""])
+
+// What a working thread is doing, in plain words.
+const says = (type, text) => M.doingText({ type, text })
+assert.deepEqual(says("command_execution", "Read the data model"), ["", "Reading the data model"])
+assert.deepEqual(says("command_execution", "Run tests, then stop"), ["", "Running tests, then stop"])
+assert.deepEqual(says("command_execution", "Take the lock and build it"), ["", "Taking the lock and building it"])
+assert.deepEqual(says("command_execution", "Debug the letter and test results"), ["", "Debugging the letter and test results"])
+assert.deepEqual(says("command_execution", "Install, restart it once, and capture it"), ["", "Installing, restarting it once, and capturing it"])
+assert.deepEqual(says("command_execution", "See the log"), ["", "Seeing the log"])
+assert.deepEqual(says("command_execution", "Kør i headless browser"), ["", "Kør i headless browser"])
+assert.deepEqual(says("reasoning", "I'm checking the Atwood machine problem, which is numbered 3. Next"), ["", "Checking the Atwood machine problem"])
+assert.deepEqual(says("reasoning", "I’m checking which rows use `PARTOPT` (1894, 1902)."), ["", "Checking which rows use PARTOPT"])
+assert.deepEqual(says("reasoning", "I'm waiting, and reading feed.sh v2.1 now."), ["", "Waiting, and reading feed.sh v2.1 now"])
+assert.deepEqual(says("subagent", "Review"), ["step.subagent", "Review"])
+assert.deepEqual(says("file_change", "/home/u/x/README.md"), ["step.edit", "README.md"])
+assert.deepEqual(says("web_search", "https://www.t3.codes/docs?x=1"), ["step.read", "t3.codes"])
+assert.deepEqual(says("web_search", "qt elide text"), ["step.searchFor", "qt elide text"])
+assert.deepEqual(says("tool_title", "Read /a/b/Bar.qml"), ["step.read", "Bar.qml"])
+assert.deepEqual(says("tool_title", "Skill: quiz"), ["step.skill", "quiz"])
+assert.deepEqual(says("other", "x"), ["", ""])
+assert.deepEqual(M.doingText(null), ["", ""])
+// The newest step that says something; a file read only when nothing else does.
+const saying = (...steps) => M.newestSaying(steps)
+assert.equal(saying(["reasoning", 1, 2, "a"], ["tool_title", 3, 4, "Read /x"], ["command_execution", 5, 0, ""]).text, "a")
+assert.equal(saying(["tool_title", 3, 4, "Read /x"]).text, "Read /x")
+assert.equal(saying(), null)
+assert.equal(M.lastStep({ steps: [["a", 1, 2, ""], ["b", 3, 0, ""]] }).start, 3)
+assert.equal(M.lastStep({}), null)
+
+// The bar's thread: one that needs you, then a working one, never a stop from
+// hours ago while something runs; a finish leads while it flashes.
+const mixed = [t("f", "failed", 1, 2), t("a", "working", 9), t("b", "working", 5), t("w", "waiting", 1), t("d", "done", 1, 9)]
+assert.equal(M.lead(mixed, "").id, "a")
+assert.equal(M.lead([...mixed, t("q", "input", 1)], "").id, "q")
+assert.equal(M.lead(mixed, "done").id, "d")
+assert.equal(M.lead([mixed[0]], "").id, "f")
+assert.equal(M.lead([], "done"), null)
+
+// The bar's few words: a verb and its object, or nothing.
+const brief = x => M.brief(x, 32)
+assert.equal(brief("Checking the shell log for widget errors"), "Checking shell log")
+assert.equal(brief("Looking for leftovers from the preview runs"), "Looking for leftovers")
+assert.equal(brief("Going to fix the test case"), "Fixing test case")
+assert.equal(brief("Checking whether the output matches"), "")
+assert.equal(brief("Noting that the .head rule depends on it"), "")
+assert.equal(brief("Checking for a circular import between transition files"), "Checking for circular import")
+assert.equal(brief("Reading the bar per-screen window instantiation code"), "")
+assert.equal(brief("Reading ~/.config/hypr/x.conf"), "")
+assert.equal(brief("Running tests"), "Running tests")
+assert.equal(brief(""), "")
+const step = (type, text, start = 1, end = 2) => [type, start, end, text]
+// A weak newest step lets the one before it speak.
+assert.deepEqual(M.briefStep([step("command_execution", "Run the tests"), step("reasoning", "I'm checking whether it works")], 26), ["", "Running tests"])
+assert.deepEqual(M.briefStep([step("file_change", "/a/Bar.qml")], 26), ["step.edit", "Bar.qml"])
+assert.deepEqual(M.briefStep([step("subagent", "Review the diff")], 26), ["", "Reviewing the diff"])
+assert.equal(M.briefStep([step("command_execution", "")], 26), null)
+assert.equal(M.kind("reasoning"), "think")
+assert.deepEqual([M.ease(-1), M.ease(0), M.ease(1), M.ease(2)], [0, 0, 1, 1])
+assert.equal(M.kind("anything"), "run")
+assert.ok(M.barHeight(1000) < M.barHeight(10000) && M.barHeight(1e9) === 1 && M.barHeight(-5) === 0.08)
+const withSteps = M.stepsOf(M.parseLine(JSON.stringify({ env, threads: [{ id, state: "working", steps: [["reasoning", 5, 0, "x".repeat(999)], "bad", ["a", -1, 0, ""]] }] })).threads[0])
+assert.deepEqual(withSteps.map(s => [s.type, s.start, s.end, s.text.length]), [["reasoning", 5, 0, 160]])
+
+// The tooltip can't be told to use plain text, so markup must arrive broken.
+assert.equal(M.tipLines([["<img src=x>", "a & <b>"], ["B", ""]]), "‹img src=x›  ·  a & ‹b›\nB")
+assert.equal(M.tipLines(Array(10).fill(["A", ""])).split("\n").pop(), "+2")
 assert.equal(M.prText({ state: "open", checks: "failure", review: "APPROVED" }), "pr.failing")
 assert.equal(M.prText({ state: "merged", checks: "failure" }), "pr.merged")
 assert.equal(M.prText({ state: "open", checks: "success", review: "CHANGES_REQUESTED" }), "pr.changes")

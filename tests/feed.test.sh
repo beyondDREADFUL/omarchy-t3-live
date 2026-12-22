@@ -11,7 +11,7 @@ mkdir -p "$home/userdata"
 echo "aaaaaaaa-0000-4000-8000-000000000001" > "$home/userdata/environment-id"
 
 sqlite3 "$home/userdata/statev2.sqlite" <<'SQL'
-CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, title TEXT, project_id TEXT, payload_json TEXT, deleted_at TEXT, archived_at TEXT);
+CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT, title TEXT, project_id TEXT, payload_json TEXT, deleted_at TEXT, archived_at TEXT, updated_at TEXT);
 CREATE TABLE orchestration_v2_projection_runs (run_id TEXT, thread_id TEXT, ordinal INT, status TEXT, requested_at TEXT, completed_at TEXT, payload_json TEXT);
 CREATE TABLE orchestration_v2_projection_turn_items (thread_id TEXT, run_id TEXT, node_id TEXT, ordinal INT, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT);
 CREATE TABLE orchestration_v2_projection_runtime_requests (thread_id TEXT, runtime_request_id TEXT, node_id TEXT, kind TEXT, status TEXT, created_at TEXT);
@@ -61,4 +61,43 @@ want="1=waiting 2=done 4=done 6=waiting 7=waiting 9=working"
 # Done after a wait is timed by the wait's end, not the turn's.
 ended=$(printf '%s' "$out" | jq -r '.threads[] | select(.id[-1:] == "2") | .ended')
 [ "$ended" \> "$(sqlite3 :memory: "select strftime('%Y-%m-%dT%H:%M:%S', 'now', '-60 seconds')")" ] || { echo "feed test failed: done after a wait ended at $ended" >&2; exit 1; }
+
+# What a working thread is doing: the newest step of this turn that has words.
+# A: the newest step has no text yet, so the one before it speaks. B: only the
+# turn before had words, so nothing. C: a thought that isn't "I'm ...ing", and a
+# file read, which speaks only when nothing better does. D: a raw command never.
+sqlite3 "$home/userdata/statev2.sqlite" <<'SQL'
+DELETE FROM orchestration_v2_projection_runs; DELETE FROM orchestration_v2_projection_turn_items; DELETE FROM orchestration_v2_projection_threads;
+INSERT INTO orchestration_v2_projection_threads (thread_id, title, project_id, payload_json)
+  SELECT 'eeeeeeee-0000-4000-8000-00000000000' || k, k, 'p', '{}' FROM (SELECT 'a' k UNION SELECT 'b' UNION SELECT 'c' UNION SELECT 'd');
+INSERT INTO orchestration_v2_projection_runs
+  SELECT 'r' || k, 'eeeeeeee-0000-4000-8000-00000000000' || k, 2, 'running', '2026-01-01T00:00:00Z', NULL, '{}' FROM (SELECT 'a' k UNION SELECT 'b' UNION SELECT 'c' UNION SELECT 'd');
+INSERT INTO orchestration_v2_projection_runs VALUES ('r0', 'eeeeeeee-0000-4000-8000-00000000000b', 1, 'completed', '2026-01-01T00:00:00Z', '2026-01-01T00:00:01Z', '{}'),
+  ('rq', 'eeeeeeee-0000-4000-8000-00000000000a', 3, 'queued', '2026-01-01T00:00:00Z', NULL, '{}');
+INSERT INTO orchestration_v2_projection_turn_items (thread_id, run_id, ordinal, type, status, payload_json) VALUES
+  ('eeeeeeee-0000-4000-8000-00000000000a', 'ra', 1, 'reasoning', 'completed', '{"text":"I''m checking it"}'),
+  ('eeeeeeee-0000-4000-8000-00000000000a', 'ra', 2, 'command_execution', 'completed', '{"input":"ls","description":"List files"}'),
+  ('eeeeeeee-0000-4000-8000-00000000000a', 'ra', 3, 'command_execution', 'running', '{"input":""}'),
+  ('eeeeeeee-0000-4000-8000-00000000000b', 'r0', 1, 'command_execution', 'completed', '{"input":"ls","description":"Old turn"}'),
+  ('eeeeeeee-0000-4000-8000-00000000000b', 'rb', 2, 'assistant_message', 'completed', '{"text":"Will do."}'),
+  ('eeeeeeee-0000-4000-8000-00000000000c', 'rc', 1, 'dynamic_tool', 'completed', '{"toolName":"Read","title":"Read /a/b.qml"}'),
+  ('eeeeeeee-0000-4000-8000-00000000000c', 'rc', 2, 'reasoning', 'completed', '{"text":"The gate failed."}'),
+  ('eeeeeeee-0000-4000-8000-00000000000d', 'rd', 1, 'command_execution', 'running', '{"input":"rm -rf x"}');
+SQL
+got=$(T3CODE_HOME="$home" sh "$here/feed.sh" once | jq -r '[.threads[] | "\(.id[-1:])=\([.steps[]?[3] | select(. != "")] | last // "-")"] | sort | join(" ")')
+want="a=List files b=- c=Read /a/b.qml d=-"
+[ "$got" = "$want" ] || { echo "feed test failed: doing got '$got', want '$want'" >&2; exit 1; }
+
+# It looks again when something it shows changed, and only then.
+T3CODE_HOME="$home" sh "$here/feed.sh" > "$home/out" & feed=$!
+db="$home/userdata/statev2.sqlite"
+sleep 4
+sqlite3 "$db" "INSERT INTO orchestration_v2_projection_turn_items (thread_id, run_id, ordinal, type, status, updated_at, payload_json) VALUES ('eeeeeeee-0000-4000-8000-00000000000a', 'ra', 4, 'assistant_message', 'running', 'x', '{}')"
+sleep 4
+before=$(grep -c env "$home/out")
+sqlite3 "$db" "INSERT INTO orchestration_v2_projection_turn_items (thread_id, run_id, ordinal, type, status, updated_at, payload_json) VALUES ('eeeeeeee-0000-4000-8000-00000000000a', 'ra', 5, 'command_execution', 'completed', 'y', '{\"description\":\"New step\"}')"
+sleep 4
+kill $feed; wait $feed 2>/dev/null || true
+[ "$before" = 1 ] || { echo "feed test failed: printed $before times before the new step, want 1" >&2; exit 1; }
+[ "$(grep env "$home/out" | tail -1 | grep -c 'New step')" = 1 ] || { echo "feed test failed: missed the new step" >&2; exit 1; }
 echo "feed tests passed"
