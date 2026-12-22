@@ -176,17 +176,20 @@ BarWidget {
     verticalItemAlignment: Grid.AlignVCenter
     opacity: shown ? 1 : 0
     scale: shown ? 1 : 0.94
-    // Out first (110 ms); in (170 ms) once the island has grown to fit.
+    // Out first (110 ms); in (170 ms) once the island has grown to fit. Asked of
+    // the target: `shown` still holds its old value when these start.
     Behavior on opacity {
+      id: fadeIn
       SequentialAnimation {
-        PauseAnimation { duration: face.shown ? Style.duration(150) : 0 }
-        NumberAnimation { duration: Style.duration(face.shown ? 170 : 110); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
+        PauseAnimation { duration: fadeIn.targetValue === 1 ? Style.duration(150) : 0 }
+        NumberAnimation { duration: Style.duration(fadeIn.targetValue === 1 ? 170 : 110); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
       }
     }
     Behavior on scale {
+      id: growIn
       SequentialAnimation {
-        PauseAnimation { duration: face.shown ? Style.duration(150) : 0 }
-        NumberAnimation { duration: Style.duration(face.shown ? 170 : 110); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
+        PauseAnimation { duration: growIn.targetValue === 1 ? Style.duration(150) : 0 }
+        NumberAnimation { duration: Style.duration(growIn.targetValue === 1 ? 170 : 110); easing.type: Easing.Bezier; easing.bezierCurve: Style.easeOut }
       }
     }
 
