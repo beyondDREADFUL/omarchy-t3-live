@@ -207,7 +207,7 @@ Item {
       var parts = key.split("|"), t = byId[parts[1]]
       if (parts[0] === env && (!t || !Model.finished(t))) delete resuming[key]
     })
-    root.resuming = resuming
+    if (Object.keys(resuming).length !== Object.keys(root.resuming).length) root.resuming = resuming
     if (changed) setPlan(plan)
   }
 
@@ -735,7 +735,7 @@ Item {
       id: proc
       running: true
       command: feed.host === ""
-        ? ["sh", root.feedPath]
+        ? ["sh", root.feedPath, "keep"]
         : ["sh", "-c", "exec ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=10 -o ServerAliveCountMax=2 \"$1\" sh -s < \"$2\"",
            "sh", feed.host, root.feedPath]
       stdout: SplitParser {

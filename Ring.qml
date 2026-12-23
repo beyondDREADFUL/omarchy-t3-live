@@ -47,7 +47,10 @@ Item {
     spin.to = from + by
     spin.start()
   }
-  RotationAnimator { id: spin; target: spinner; duration: 460; easing.type: Easing.InOutCubic }
+  // An InOutCubic of 460 ms without its first and last fifth, which together
+  // move the arcs less than a pixel and cost as many frames as the rest: every
+  // frame costs the same, however little moves in it.
+  RotationAnimator { id: spin; target: spinner; duration: 276; easing.type: Easing.Bezier; easing.bezierCurve: [0.1667, 0.0513, 0.3333, 0.1795, 0.5, 0.5, 0.6667, 0.8205, 0.8333, 0.9487, 1, 1] }
 
   // The disc keeps its face while it fades back into the ring.
   property string face: ""

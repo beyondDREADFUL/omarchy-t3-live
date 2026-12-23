@@ -52,6 +52,8 @@ INSERT INTO orchestration_v2_projection_turn_items VALUES
   ('eeeeeeee-0000-4000-8000-000000000006', 'r6', 'n6', 1, 'dynamic_tool', 'running', strftime('%Y-%m-%dT%H:%M:%fZ','now','-50 seconds'), '{"toolName":"mcp__t3-code__t3_thread_wait","input":{}}'),
   ('eeeeeeee-0000-4000-8000-000000000009', 'r9', 'n9', 1, 'dynamic_tool', 'running', strftime('%Y-%m-%dT%H:%M:%fZ','now','-50 seconds'), '{"toolName":"mcp__t3-code__t3_thread_wait","input":{}}'),
   ('eeeeeeee-0000-4000-8000-000000000009', 'r9', 'n10', 2, 'dynamic_tool', 'running', strftime('%Y-%m-%dT%H:%M:%fZ','now','-40 seconds'), '{"toolName":"mcp__t3-code__delegate_task","input":{}}');
+-- As T3 does: a thread's own time follows everything in it.
+UPDATE orchestration_v2_projection_threads SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-10 seconds');
 SQL
 
 out=$(T3CODE_HOME="$home" sh "$here/feed.sh" once)
@@ -95,28 +97,41 @@ mkdir "$home/tmp" "$home/late"
 sqlite3 "$db" "UPDATE orchestration_v2_projection_threads SET payload_json = '{}'"
 cp -r "$home/userdata" "$home/late/userdata"
 sqlite3 "$db" "PRAGMA journal_mode = WAL" > /dev/null
-(echo "SELECT count(*) FROM orchestration_v2_projection_threads;"; sleep 50) | sqlite3 "$db" > /dev/null & holder=$!
+(echo "SELECT count(*) FROM orchestration_v2_projection_threads;"; sleep 90) | sqlite3 "$db" > /dev/null & holder=$!
 late=
 trap 'kill $holder ${feed:-} $late 2>/dev/null || true; rm -rf "$home"' EXIT
 fail() { echo "feed test failed: $1" >&2; exit 1; }
-# A finish with 12 s left leaves by itself, with nothing written to tell it so.
-sqlite3 "$home/late/userdata/statev2.sqlite" "UPDATE orchestration_v2_projection_runs SET status = 'completed', completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-108 seconds') WHERE run_id = 'rd'"
-# And a failed thread whose snooze ends in 20 s comes back by itself.
-sqlite3 "$home/late/userdata/statev2.sqlite" "UPDATE orchestration_v2_projection_runs SET status = 'failed', completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-600 seconds') WHERE run_id = 'rc';
+# Two things end by themselves, with nothing written to tell it so, each in a
+# database of its own: a finish with 12 s left goes, and a failed thread whose
+# snooze ends in 20 s comes back.
+cp -r "$home/late" "$home/nap"
+sqlite3 "$home/late/userdata/statev2.sqlite" "UPDATE orchestration_v2_projection_runs SET status = 'completed', completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-108 seconds') WHERE run_id = 'rd';
+  UPDATE orchestration_v2_projection_threads SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-108 seconds')"
+sqlite3 "$home/nap/userdata/statev2.sqlite" "UPDATE orchestration_v2_projection_runs SET status = 'failed', completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-600 seconds') WHERE run_id = 'rc';
+  UPDATE orchestration_v2_projection_threads SET updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-600 seconds');
   UPDATE orchestration_v2_projection_threads SET payload_json = json_object('snoozedUntil', strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '+20 seconds')) WHERE thread_id LIKE '%c'"
-T3CODE_HOME="$home/late" TMPDIR="$home/late" sh "$here/feed.sh" > "$home/late/out" & late=$!
+began=$(date +%s)
+for h in late nap; do
+  { T3CODE_HOME="$home/$h" TMPDIR="$home/$h" sh "$here/feed.sh" & echo $! > "$home/$h/pid"; wait; } | while read -r line; do echo "$(($(date +%s) - began)) $line"; done > "$home/$h/out" &
+done
+sleep 0.5
+late="$(cat "$home/late/pid") $(cat "$home/nap/pid")"
 
 # It looks again when something it shows changed, and only then. Each part of
 # the fingerprint is changed alone, well within the minute after which it would
 # look anyway.
 touch -d '10 minutes ago' "$home/tmp/t3-live.killed"
-T3CODE_HOME="$home" TMPDIR="$home/tmp" sh "$here/feed.sh" > "$home/out" & feed=$!
+T3CODE_HOME="$home" TMPDIR="$home/tmp" sh "$here/feed.sh" keep > "$home/out" & feed=$!
+reader() { ps -A -o pid= -o ppid= -o comm= | awk -v p="$1" '$2 == p && $3 ~ /sqlite3/ { print $1 }'; }
 T=eeeeeeee-0000-4000-8000-00000000000
 now() { grep env "$home/out" | tail -1; }
 soon() { # soon <what> <jq test>: true within 8 s
   n=0
   until now | jq -e "$2" > /dev/null 2>&1; do n=$((n + 1)); [ $n -lt 40 ] || fail "missed $1"; sleep 0.2; done
 }
+sleep 4
+# Its sqlite3 starts with the first change, and that look is always a full one.
+sqlite3 "$db" "UPDATE orchestration_v2_projection_threads SET updated_at = 'a'"
 sleep 4
 [ -s "$db-wal" ] || [ -e "$db-wal" ] || fail "the test database is not in WAL mode"
 sqlite3 "$db" "INSERT INTO orchestration_v2_projection_turn_items (thread_id, run_id, ordinal, type, status, updated_at, payload_json) VALUES ('${T}a', 'ra', 4, 'assistant_message', 'running', 'x', '{}')"
@@ -140,21 +155,54 @@ sqlite3 "$db" "INSERT INTO orchestration_v2_projection_provider_threads VALUES (
 soon "awaited background work" '.threads[] | select(.id[-1:] == "c") | .state == "waiting"'
 sqlite3 "$db" "INSERT INTO orchestration_v2_projection_turn_items (thread_id, run_id, ordinal, type, status, updated_at, payload_json) VALUES ('${T}c', 'rc', 9, 'subagent', 'running', 'x', '{\"title\":\"Review\"}')"
 soon "a background subagent" '.threads[] | select(.id[-1:] == "c") | .step[0] == "subagent"'
+sqlite3 "$db" "UPDATE orchestration_v2_projection_threads SET payload_json = '{\"pullRequests\":[{\"number\":5,\"snapshot\":{\"checksState\":\"pending\"}}]}' WHERE thread_id = '${T}b'"
+soon "a pull request" '.threads[] | select(.id[-1:] == "b") | .pr.checks == "pending"'
 sqlite3 "$db" "UPDATE orchestration_v2_projection_threads SET payload_json = '{\"pullRequests\":[{\"number\":5,\"snapshot\":{\"checksState\":\"failure\"}}]}' WHERE thread_id = '${T}b'"
 soon "a pull request whose checks failed" '.threads[] | select(.id[-1:] == "b") | .pr.checks == "failure"'
 sqlite3 "$db" "UPDATE orchestration_v2_projection_threads SET archived_at = 'z' WHERE thread_id = '${T}d'"
 soon "an archived thread" '[.threads[].id[-1:]] | index("d") == null'
 [ "$(stat -c %Y "$db" 2>/dev/null || stat -f %m "$db")" = "$main" ] || fail "the changes did not stay in the -wal file"
+# The checks all came from one sqlite3 that stays open. Killed, it is replaced.
+kept=$(reader $feed)
+[ -n "$kept" ] || fail "no sqlite3 was kept open"
+kill -9 $kept
+sqlite3 "$db" "UPDATE orchestration_v2_projection_threads SET title = 'Again', updated_at = 'y' WHERE thread_id = '${T}b'"
+soon "a change after its sqlite3 was killed" '[.threads[].title] | index("Again")'
 
-grep env "$home/late/out" | head -1 | jq -e '[.threads[].state] | index("done")' > /dev/null || fail "no Done to begin with"
-n=0
-until grep env "$home/late/out" | tail -1 | jq -e '[.threads[].state] | index("done") == null' > /dev/null; do n=$((n + 1)); [ $n -lt 60 ] || fail "a Done stayed too long"; sleep 0.2; done
-grep env "$home/late/out" | head -1 | jq -e '[.threads[].state] | index("failed") == null' > /dev/null || fail "a snoozed failure showed"
-n=0
-until grep env "$home/late/out" | tail -1 | jq -e '[.threads[].state] | index("failed")' > /dev/null; do n=$((n + 1)); [ $n -lt 90 ] || fail "a snooze that ended was missed"; sleep 0.2; done
+# The two that end by themselves did, well before the minute's look.
+first() { # first <home> <jq test>: how many seconds in it was first true, or 99
+  grep env "$home/$1/out" | { while read -r at line; do if echo "$line" | jq -e "$2" > /dev/null; then echo "$at"; exit; fi; done; echo 99; }
+}
+while [ $(($(date +%s) - began)) -lt 45 ]; do sleep 0.5; done
+[ "$(first late '[.threads[].state] | index("done")')" -lt 10 ] || fail "no Done to begin with"
+[ "$(first late '[.threads[].state] | index("done") == null')" -lt 40 ] || fail "a Done stayed too long"
+[ "$(first nap '[.threads[].state] | index("failed") == null')" -lt 10 ] || fail "a snoozed failure showed"
+[ "$(first nap '[.threads[].state] | index("failed")')" -lt 45 ] || fail "a snooze that ended was missed"
 
 # It leaves no file behind, and clears what a killed one left.
 kill $feed; wait $feed 2>/dev/null || true
 [ -z "$(ls "$home/tmp")" ] || fail "left $(ls "$home/tmp") behind"
+feed=
+
+# Killed without a chance to tidy up, it takes its sqlite3 along.
+T3CODE_HOME="$home" TMPDIR="$home/tmp" sh "$here/feed.sh" keep > "$home/out" & feed=$!
+n=0
+sleep 1
+sqlite3 "$db" "UPDATE orchestration_v2_projection_threads SET title = 'More', updated_at = 'z' WHERE thread_id = '${T}b'"
+until [ -n "$(reader $feed)" ]; do n=$((n + 1)); [ $n -lt 40 ] || fail "no sqlite3 was kept open the second time"; sleep 0.2; done
+kept=$(reader $feed)
+kill -9 $feed; wait $feed 2>/dev/null || true
+sleep 1
+if kill -0 $kept 2>/dev/null; then fail "a killed feed left its sqlite3 running"; fi
+
+# A database it cannot read ends it, after three tries.
+T3CODE_HOME="$home" TMPDIR="$home/tmp" sh "$here/feed.sh" keep > "$home/out" 2>/dev/null & feed=$!
+sleep 4
+sqlite3 "$db" "ALTER TABLE orchestration_v2_projection_runs RENAME TO gone"
+n=0
+while kill -0 $feed 2>/dev/null; do n=$((n + 1)); [ $n -lt 80 ] || fail "it goes on with a database it cannot read"; sleep 0.2; done
+code=0
+wait $feed || code=$?
+[ $code = 2 ] || fail "it ended with $code, want 2"
 feed=
 echo "feed tests passed"
